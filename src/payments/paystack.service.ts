@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import axios, { AxiosInstance } from 'axios';
 import * as crypto from 'crypto';
 import { timingSafeEqual } from 'crypto';
+import { publicApiOrigin } from '../common/public-api-origin';
 
 @Injectable()
 export class PaystackService {
@@ -31,10 +32,9 @@ export class PaystackService {
    * the app. Falls back to the raw deep link if the backend origin is unknown.
    */
   buildMobileReturnUrl(appDeepLink: string): string {
-    const origin = (this.configService.get<string>('PUBLIC_API_URL') ?? '')
-      .trim()
-      .replace(/\/+$/, '')
-      .replace(/\/api$/, '');
+    const origin = publicApiOrigin(
+      this.configService.get<string>('PUBLIC_API_URL'),
+    );
     if (!origin) return appDeepLink;
     return `${origin}/api/payments/mobile-return?to=${encodeURIComponent(
       appDeepLink,

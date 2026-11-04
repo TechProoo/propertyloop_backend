@@ -1,6 +1,7 @@
 import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { B2Service } from '../storage/b2.service';
+import { publicApiOrigin } from '../common/public-api-origin';
 
 /**
  * Decides whether a stored property-image URL should be served through the
@@ -39,11 +40,10 @@ export class MediaUrlService implements OnApplicationBootstrap {
     // append "/api/media/img" ourselves, so a value like
     // "http://localhost:3000/api" must collapse back to the origin to avoid
     // building "/api/api/media/img".
-    this.apiBase = (this.config.get<string>('PUBLIC_API_URL') ?? '')
-      .trim()
-      .replace(/\/+$/, '')
-      .replace(/\/api$/i, '');
-    const flag = (this.config.get<string>('WATERMARK_ENABLED') ?? '').toLowerCase();
+    this.apiBase = publicApiOrigin(this.config.get<string>('PUBLIC_API_URL'));
+    const flag = (
+      this.config.get<string>('WATERMARK_ENABLED') ?? ''
+    ).toLowerCase();
     this.enabled = flag === 'true' && !!this.apiBase;
     if (flag === 'true' && !this.apiBase) {
       this.logger.warn(
