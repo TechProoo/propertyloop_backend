@@ -38,6 +38,22 @@ export const emailKey = (email: string) =>
   hash(`${CAMPAIGN}:${email.trim().toLowerCase()}`);
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+async function replaceJournalFile(source: string, target: string) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await fs.promises.rename(source, target);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (!['EPERM', 'EACCES', 'EBUSY'].includes(code ?? '') || attempt >= 9) {
+        throw error;
+      }
+      // Windows scanners can briefly hold the previous journal open.
+      await sleep(Math.min(100 * (attempt + 1), 500));
+    }
+  }
+}
+
 type EmailAttempt = {
   status: 'sending' | 'accepted' | 'failed';
   startedAt: string;
@@ -125,16 +141,38 @@ async function main() {
     lockHandle = fs.openSync(LOCK, 'wx');
     fs.writeFileSync(lockHandle, String(process.pid));
     const messageHash = hash(`${TITLE}\n${BODY}`);
+    const temporary = JOURNAL + '.tmp';
+    if (fs.existsSync(temporary)) {
+      const pending: Journal = JSON.parse(fs.readFileSync(temporary, 'utf8'));
+      const previous: Journal | undefined = fs.existsSync(JOURNAL)
+        ? JSON.parse(fs.readFileSync(JOURNAL, 'utf8'))
+        : undefined;
+      if (
+        pending.campaign !== CAMPAIGN ||
+        pending.messageHash !== messageHash
+      ) {
+        throw new Error('Pending journal belongs to a different message');
+      }
+      for (const [key, value] of Object.entries(previous?.emails ?? {})) {
+        if (
+          value.status === 'accepted' &&
+          (pending.emails[key]?.status !== 'accepted' ||
+            pending.emails[key]?.providerId !== value.providerId)
+        ) {
+          throw new Error('Pending journal would discard a confirmed delivery');
+        }
+      }
+      await replaceJournalFile(temporary, JOURNAL);
+    }
     const journal: Journal = fs.existsSync(JOURNAL)
       ? JSON.parse(fs.readFileSync(JOURNAL, 'utf8'))
       : { campaign: CAMPAIGN, messageHash, emails: {} };
     if (journal.campaign !== CAMPAIGN || journal.messageHash !== messageHash) {
       throw new Error('Delivery journal belongs to a different message');
     }
-    const save = () => {
-      const temporary = JOURNAL + '.tmp';
+    const save = async () => {
       fs.writeFileSync(temporary, JSON.stringify(journal, null, 2));
-      fs.renameSync(temporary, JOURNAL);
+      await replaceJournalFile(temporary, JOURNAL);
     };
     let notificationsCreated = 0;
     if (inApp) {
@@ -193,7 +231,7 @@ async function main() {
           status: 'sending',
           startedAt: new Date().toISOString(),
         };
-        save();
+        await save();
         try {
           const response = await resend.emails.send(
             {
@@ -219,7 +257,7 @@ async function main() {
           journal.emails[key].error = reason;
           failed++;
         }
-        save();
+        await save();
         if ((accepted + failed) % 25 === 0) {
           console.log(
             `Email progress: ${accepted} accepted, ${failed} failed, ${previouslyAccepted} already accepted.`,
