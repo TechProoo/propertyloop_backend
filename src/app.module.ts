@@ -17,6 +17,7 @@ import { VendorsModule } from './vendors/vendors.module';
 import { VendorJobsModule } from './vendor-jobs/vendor-jobs.module';
 import { VendorEarningsModule } from './vendor-earnings/vendor-earnings.module';
 import { BookmarksModule } from './bookmarks/bookmarks.module';
+import { SavedSearchesModule } from './saved-searches/saved-searches.module';
 import { ProductsModule } from './products/products.module';
 import { OrdersModule } from './orders/orders.module';
 import { MarketplaceModule } from './marketplace/marketplace.module';
@@ -108,6 +109,7 @@ import { StaffAlertsModule } from './staff-alerts/staff-alerts.module';
     VendorJobsModule,
     VendorEarningsModule,
     BookmarksModule,
+    SavedSearchesModule,
     ProductsModule,
     OrdersModule,
     MarketplaceModule,

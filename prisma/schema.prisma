@@ -369,6 +369,7 @@ model User {
   buyerPurchases             PropertyPurchase[]        @relation("BuyerPurchases")
   agentPurchases             PropertyPurchase[]        @relation("AgentPurchases")
   notifications              Notification[]
+  savedSearches              SavedSearch[]
   pushTokens                 PushToken[]
   webPushSubscriptions       WebPushSubscription[]
   vendorServices             VendorService[]           @relation("VendorServices")
@@ -606,6 +607,26 @@ model SubscriptionPayment {
   createdAt DateTime @default(now())
 
   @@index([agentProfileId])
+}
+
+model SavedSearch {
+  id           String       @id @default(cuid())
+  userId       String
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  fingerprint  String
+  location     String?
+  search       String?
+  type         ListingType?
+  propertyType String?
+  minPrice     BigInt?
+  maxPrice     BigInt?
+  minBeds      Int?
+  minBaths     Int?
+  sort         String       @default("newest")
+  createdAt    DateTime     @default(now())
+
+  @@unique([userId, fingerprint])
+  @@index([userId, createdAt])
 }
 
 model UserSettings {
