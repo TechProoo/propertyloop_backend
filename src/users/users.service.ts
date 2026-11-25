@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { AgentsService } from '../agents/agents.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { UpdateProfileDto } from './dto/update-profile.dto';
 import { assertNotObjectionable } from '../common/content-filter';
@@ -16,6 +17,7 @@ export class UsersService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly configService: ConfigService,
+    private readonly agentsService: AgentsService,
   ) {}
 
   /**
@@ -169,6 +171,8 @@ export class UsersService {
       select: { id: true, role: true },
     });
     if (!user) throw new NotFoundException('User not found');
+
+    if (user.role === Role.AGENT) await this.agentsService.cancelSubscription(userId);
 
     const ops: any[] = [
       // Anonymize the account. Email is rewritten (not just nulled — it's

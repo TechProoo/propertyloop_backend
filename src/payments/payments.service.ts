@@ -16,9 +16,14 @@ import {
   JobStatus,
   SubscriptionTier,
   SubscriptionStatus,
-  ListingStatus,
+  Prisma,
 } from '../../generated/prisma/client';
-import { FREE_LISTING_CAP } from '../listings/listing-limits';
+import {
+  agentAccessUntil,
+  agentSubscriptionSelect,
+  AGENT_MONTHLY_AMOUNT_KOBO,
+  AGENT_MONTHLY_PLAN_KEY,
+} from '../agents/agent-subscription';
 import { StaffAlertsService } from '../staff-alerts/staff-alerts.service';
 
 @Injectable()
@@ -1055,346 +1060,183 @@ export class PaymentsService {
 
   // ── Subscription webhook handlers ─────────────────────────────────────────
 
-  /**
-   * Fires right after Paystack creates a subscription on their side, following
-   * the first successful charge. The payload carries the codes & tokens we
-   * need to manage the sub later — most importantly email_token, which is
-   * required (alongside subscription_code) to disable the subscription.
-   * The handler is idempotent — re-receiving the same event is a no-op.
-   */
   async handleSubscriptionCreate(data: any): Promise<void> {
-    const subCode: string | undefined = data.subscription_code;
-    const emailToken: string | null = data.email_token ?? null;
-    const customerCode: string | undefined = data.customer?.customer_code;
-    const customerEmail: string | undefined = data.customer?.email;
+    const planCode = this.configService.get<string>(AGENT_MONTHLY_PLAN_KEY);
+    const subCode = data.subscription_code;
+    const email = data.customer?.email;
+    if (!planCode || data.plan?.plan_code !== planCode || !subCode || !email) return;
 
-    if (!subCode || !customerEmail) {
-      console.warn(
-        'handleSubscriptionCreate: missing subscription_code or customer email',
-        { subCode, customerEmail },
-      );
-      return;
-    }
-
-    const user = await this.prisma.user.findUnique({
-      where: { email: customerEmail.toLowerCase() },
-      select: { agentProfile: { select: { id: true } } },
-    });
-    if (!user?.agentProfile) {
-      console.warn(
-        'handleSubscriptionCreate: no agent profile for customer email',
-        customerEmail,
-      );
-      return;
-    }
-
-    await this.prisma.agentProfile.update({
-      where: { id: user.agentProfile.id },
+    // Creation identifies the recurring subscription. Only a successful
+    // payment grants access, regardless of webhook delivery order.
+    await this.prisma.agentProfile.updateMany({
+      where: {
+        user: { email: email.toLowerCase() },
+        paystackSubscriptionCode: null,
+        OR: [
+          { subscriptionCheckout: { isNot: null } },
+          { subscriptionTier: SubscriptionTier.MONTHLY, subscriptionStatus: SubscriptionStatus.ACTIVE },
+        ],
+      },
       data: {
         paystackSubscriptionCode: subCode,
-        ...(customerCode && { paystackCustomerCode: customerCode }),
-        ...(emailToken && { paystackEmailToken: emailToken }),
+        paystackCustomerCode: data.customer?.customer_code,
+        paystackEmailToken: data.email_token ?? null,
       },
     });
   }
 
-  /** Fires when an agent first pays for a subscription (initial checkout) */
   async handleSubscriptionChargeSuccess(data: any): Promise<void> {
-    const meta = data.metadata as Record<string, any>;
-    const { agentProfileId, tier } = meta;
-    if (!agentProfileId || !tier) {
-      console.warn('handleSubscriptionChargeSuccess: missing metadata', meta);
-      return;
-    }
+    const meta = data.metadata;
+    if (
+      meta?.type !== 'agent_subscription' ||
+      meta?.tier !== SubscriptionTier.MONTHLY ||
+      data.status !== 'success' ||
+      data.amount !== AGENT_MONTHLY_AMOUNT_KOBO ||
+      data.currency !== 'NGN' ||
+      typeof data.reference !== 'string' ||
+      typeof meta.agentProfileId !== 'string' ||
+      typeof meta.userId !== 'string'
+    ) return;
 
-    // Hoisted idempotency check — skips re-processing on webhook retries so
-    // we don't re-attempt to disable an already-disabled previous sub.
-    const alreadyProcessed = await this.prisma.subscriptionPayment.findUnique({
-      where: { paystackRef: data.reference },
-      select: { id: true },
-    });
-    if (alreadyProcessed) return;
+    const paidAt = new Date(data.paid_at ?? data.paidAt ?? '');
+    if (!Number.isFinite(paidAt.getTime())) return;
 
-    try {
-      const subCode = data.subscription_code || data.plan?.subscription_code;
-      const customerCode = data.customer?.customer_code;
-      // Paystack issues an email_token on subscription creation that's required
-      // (together with the subscription_code) to disable the sub later. The
-      // charge.success payload either embeds the full subscription object or
-      // just the code, so try both shapes — and fall back to /subscription/:code
-      // if neither is present.
-      let emailToken: string | null =
-        data.subscription?.email_token ?? data.email_token ?? null;
-      if (!emailToken && subCode) {
-        try {
-          const fetched = await this.paystackService.fetchSubscription(subCode);
-          emailToken = fetched.email_token;
-        } catch (e: any) {
-          console.warn(
-            'Could not fetch email_token for subscription',
-            subCode,
-            e?.message,
-          );
-        }
-      }
-
-      const nextDate = data.paid_at
-        ? new Date(
-            new Date(data.paid_at).setMonth(
-              new Date(data.paid_at).getMonth() + 1,
-            ),
-          )
-        : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
-
-      // Tier-switch cleanup: if the agent already has a Paystack subscription
-      // and the new charge is for a different sub_code, that means they're
-      // upgrading/downgrading. Disable the old sub so Paystack doesn't keep
-      // auto-charging both plans next month.
-      const existing = await this.prisma.agentProfile.findUnique({
-        where: { id: agentProfileId },
-        select: {
-          paystackSubscriptionCode: true,
-          paystackEmailToken: true,
-        },
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "AgentProfile" WHERE "id" = ${meta.agentProfileId} FOR UPDATE`;
+      const pending = await tx.agentSubscriptionCheckout.findUnique({
+        where: { reference: data.reference },
+        include: { agentProfile: { select: { userId: true } } },
       });
-      if (
-        existing?.paystackSubscriptionCode &&
-        existing.paystackSubscriptionCode !== subCode &&
-        existing.paystackEmailToken
-      ) {
-        try {
-          await this.paystackService.disableSubscription({
-            code: existing.paystackSubscriptionCode,
-            token: existing.paystackEmailToken,
-          });
-        } catch (e: any) {
-          // Don't bail — activating the new sub matters more than cleaning up
-          // the old. A subscription.disable webhook will arrive separately if
-          // this succeeded server-side despite the error here.
-          console.warn(
-            `Failed to disable previous subscription ${existing.paystackSubscriptionCode} on tier change:`,
-            e?.message,
-          );
-        }
-      }
+      if (pending?.agentProfileId !== meta.agentProfileId || pending.agentProfile.userId !== meta.userId) return;
 
-      await this._activateSubscription({
-        agentProfileId,
-        tier: tier as SubscriptionTier,
-        amountKobo: data.amount,
+      const subCode = data.subscription?.subscription_code ?? data.subscription_code;
+      await this.recordAgentSubscriptionPayment(tx, {
+        agentProfileId: pending.agentProfileId,
         reference: data.reference,
-        subscriptionCode: subCode ?? null,
-        customerCode: customerCode ?? null,
-        emailToken,
-        nextPaymentDate: nextDate,
+        paidAt,
+        ...(subCode && { subscriptionCode: subCode }),
       });
-    } catch (err: any) {
-      console.error('handleSubscriptionChargeSuccess error:', err.message);
-    }
+      await tx.agentSubscriptionCheckout.delete({ where: { reference: pending.reference } });
+    });
   }
 
-  /**
-   * Verify-on-return for the mobile app: actively confirm a subscription
-   * charge with Paystack and activate the plan without waiting on the
-   * webhook. Idempotent — handleSubscriptionChargeSuccess skips references
-   * that were already processed. Returns the caller's fresh subscription
-   * state so the app can show "plan active" immediately.
-   */
   async verifySubscriptionPayment(userId: string, reference: string) {
     const data = await this.paystackService.verifyTransactionRaw(reference);
-    const meta = (data?.metadata ?? {}) as Record<string, any>;
-    if (meta?.type !== 'agent_subscription' || meta?.userId !== userId) {
-      throw new BadRequestException(
-        'Reference is not a subscription payment for this account',
-      );
+    if (data.metadata?.type !== 'agent_subscription' || data.metadata?.userId !== userId) {
+      throw new BadRequestException('Reference is not a subscription payment for this account');
     }
-
-    if (data.status === 'success') {
-      await this.handleSubscriptionChargeSuccess(data);
-    }
+    await this.handleSubscriptionChargeSuccess(data);
 
     const profile = await this.prisma.agentProfile.findUnique({
       where: { userId },
-      select: {
-        subscriptionTier: true,
-        subscriptionStatus: true,
-        subscriptionRenewsAt: true,
-      },
+      select: agentSubscriptionSelect,
     });
-    return {
-      paymentStatus: data.status as 'success' | 'failed' | 'pending',
-      tier: profile?.subscriptionTier ?? null,
-      status: profile?.subscriptionStatus ?? null,
-      renewsAt: profile?.subscriptionRenewsAt ?? null,
-    };
+    return { paymentStatus: data.status, accessUntil: agentAccessUntil(profile) };
   }
 
-  /** Fires on recurring monthly renewal */
   async handleSubscriptionRenewal(data: any): Promise<void> {
-    const subCode =
-      data.subscription?.subscription_code || data.subscription_code;
-    if (!subCode) return;
+    const transaction = data.transaction;
+    const subCode = data.subscription?.subscription_code;
+    if (
+      !data.paid ||
+      transaction?.status !== 'success' ||
+      transaction.amount !== AGENT_MONTHLY_AMOUNT_KOBO ||
+      transaction.currency !== 'NGN' ||
+      typeof transaction.reference !== 'string' ||
+      !subCode
+    ) return;
 
-    const profile = await this.prisma.agentProfile.findFirst({
-      where: { paystackSubscriptionCode: subCode },
-    });
-    if (!profile) {
-      console.warn(
-        'handleSubscriptionRenewal: no profile for sub code',
-        subCode,
-      );
-      return;
-    }
+    const paidAt = new Date(data.paid_at ?? transaction.paid_at ?? '');
+    if (!Number.isFinite(paidAt.getTime())) return;
 
-    const nextDate = data.next_payment_date
-      ? new Date(data.next_payment_date)
-      : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+    await this.prisma.$transaction(async (tx) => {
+      const [profile] = await tx.$queryRaw<{ id: string; subscriptionStatus: SubscriptionStatus }[]>`
+        SELECT "id", "subscriptionStatus" FROM "AgentProfile"
+        WHERE "paystackSubscriptionCode" = ${subCode}
+          AND "subscriptionTier" = 'MONTHLY'
+        FOR UPDATE
+      `;
+      if (!profile) return;
 
-    await this._activateSubscription({
-      agentProfileId: profile.id,
-      tier: profile.subscriptionTier ?? SubscriptionTier.STANDARD,
-      amountKobo: data.amount ?? 0,
-      reference: data.reference ?? `renewal-${subCode}-${Date.now()}`,
-      subscriptionCode: subCode,
-      customerCode: data.customer?.customer_code ?? null,
-      nextPaymentDate: nextDate,
+      await this.recordAgentSubscriptionPayment(tx, {
+        agentProfileId: profile.id,
+        reference: transaction.reference,
+        paidAt,
+        nextPaymentDate: data.subscription.next_payment_date,
+        cancelled: profile.subscriptionStatus === SubscriptionStatus.CANCELLED,
+      });
     });
   }
 
-  /** Fires when a renewal charge fails */
   async handleSubscriptionPaymentFailed(data: any): Promise<void> {
-    const subCode =
-      data.subscription?.subscription_code || data.subscription_code;
-    if (!subCode) return;
+    const subCode = data.subscription?.subscription_code;
+    const attemptedAt = new Date(data.created_at ?? '');
+    if (!subCode || !Number.isFinite(attemptedAt.getTime())) return;
 
-    const profile = await this.prisma.agentProfile.findFirst({
-      where: { paystackSubscriptionCode: subCode },
-      select: { id: true, userId: true },
-    });
-    if (!profile) return;
-
-    // Mark LAPSED but KEEP the paid tier — Paystack may retry the charge, and a
-    // successful retry restores the paid tier in handleSubscriptionRenewal
-    // (which reads tier off the profile). We keep the FREE allowance of active
-    // listings visible and pause the rest; if the retries are exhausted,
-    // Paystack fires subscription.disable → handleSubscriptionDisabled, which
-    // finalises the downgrade to FREE.
-    await this.prisma.agentProfile.update({
-      where: { id: profile.id },
+    await this.prisma.agentProfile.updateMany({
+      where: {
+        paystackSubscriptionCode: subCode,
+        subscriptionStatus: SubscriptionStatus.ACTIVE,
+        subscriptionRenewsAt: { lte: attemptedAt },
+      },
       data: { subscriptionStatus: SubscriptionStatus.LAPSED },
     });
-    await this._keepFreeAllowanceActive(profile.userId);
-
-    console.log(
-      `Agent ${profile.id} LAPSED after failed charge — kept ${FREE_LISTING_CAP} active`,
-    );
   }
 
-  /**
-   * Drop an agent to the FREE allowance of active listings: keep the most
-   * recent FREE_LISTING_CAP active listings, pause the rest. Used when a
-   * subscription lapses or is cancelled.
-   */
-  private async _keepFreeAllowanceActive(userId: string): Promise<void> {
-    const keep = await this.prisma.listing.findMany({
-      where: { agentId: userId, status: ListingStatus.ACTIVE },
-      orderBy: { createdAt: 'desc' },
-      take: FREE_LISTING_CAP,
-      select: { id: true },
-    });
-    const keepIds = keep.map((l) => l.id);
-    await this.prisma.listing.updateMany({
-      where: {
-        agentId: userId,
-        status: ListingStatus.ACTIVE,
-        id: { notIn: keepIds },
-      },
-      data: { status: ListingStatus.PAUSED },
-    });
-  }
-
-  /** Fires when a subscription is cancelled/disabled on Paystack side */
   async handleSubscriptionDisabled(data: any): Promise<void> {
-    const subCode = data.subscription_code;
-    if (!subCode) return;
-
-    const profile = await this.prisma.agentProfile.findFirst({
-      where: { paystackSubscriptionCode: subCode },
+    if (!data.subscription_code) return;
+    await this.prisma.agentProfile.updateMany({
+      where: { paystackSubscriptionCode: data.subscription_code },
+      data: { subscriptionStatus: SubscriptionStatus.CANCELLED },
     });
-    if (!profile) return;
-
-    // Final downgrade: the subscription is gone for good, so move the agent to
-    // the FREE plan (ACTIVE so their free 3 listings stay usable), drop the
-    // Paystack subscription handle, and pause anything beyond the free cap.
-    await this.prisma.agentProfile.update({
-      where: { id: profile.id },
-      data: {
-        subscriptionTier: SubscriptionTier.FREE,
-        subscriptionStatus: SubscriptionStatus.ACTIVE,
-        subscriptionRenewsAt: null,
-        paystackSubscriptionCode: null,
-        paystackEmailToken: null,
-      },
-    });
-    await this._keepFreeAllowanceActive(profile.userId);
   }
 
-  private async _activateSubscription(opts: {
+  private async recordAgentSubscriptionPayment(tx: Prisma.TransactionClient, payment: {
     agentProfileId: string;
-    tier: SubscriptionTier;
-    amountKobo: number;
     reference: string;
-    subscriptionCode: string | null;
-    customerCode: string | null;
-    emailToken?: string | null;
-    nextPaymentDate: Date;
+    paidAt: Date;
+    subscriptionCode?: string;
+    nextPaymentDate?: string;
+    cancelled?: boolean;
   }) {
-    const existing = await this.prisma.subscriptionPayment.findUnique({
-      where: { paystackRef: opts.reference },
-    });
-    if (existing) return; // idempotent
+    const { agentProfileId, reference, paidAt, subscriptionCode, nextPaymentDate } = payment;
+    const periodEnd = new Date(paidAt);
+    periodEnd.setUTCDate(1);
+    periodEnd.setUTCMonth(periodEnd.getUTCMonth() + 1);
+    const lastDay = new Date(Date.UTC(periodEnd.getUTCFullYear(), periodEnd.getUTCMonth() + 1, 0));
+    periodEnd.setUTCDate(Math.min(paidAt.getUTCDate(), lastDay.getUTCDate()));
+    const nextDate = new Date(nextPaymentDate ?? '');
+    const nextChargeDelay = nextDate.getTime() - paidAt.getTime();
+    const dayMs = 24 * 60 * 60 * 1000;
+    const accessUntil = nextChargeDelay >= 27 * dayMs && nextChargeDelay <= 32 * dayMs
+      ? nextDate
+      : periodEnd;
 
-    await Promise.all([
-      this.prisma.agentProfile.update({
-        where: { id: opts.agentProfileId },
-        data: {
-          subscriptionTier: opts.tier,
-          subscriptionStatus: SubscriptionStatus.ACTIVE,
-          subscriptionRenewsAt: opts.nextPaymentDate,
-          ...(opts.subscriptionCode && {
-            paystackSubscriptionCode: opts.subscriptionCode,
-          }),
-          ...(opts.customerCode && {
-            paystackCustomerCode: opts.customerCode,
-          }),
-          ...(opts.emailToken && {
-            paystackEmailToken: opts.emailToken,
-          }),
-        },
-      }),
-      this.prisma.subscriptionPayment.create({
-        data: {
-          agentProfileId: opts.agentProfileId,
-          tier: opts.tier,
-          amountKobo: opts.amountKobo,
-          paystackRef: opts.reference,
-          billingPeriodStart: new Date(),
-          billingPeriodEnd: opts.nextPaymentDate,
-          status: 'success',
-        },
-      }),
-    ]);
-
-    // Re-activate paused listings
-    const profile = await this.prisma.agentProfile.findUnique({
-      where: { id: opts.agentProfileId },
-      select: { userId: true },
+    const { count } = await tx.subscriptionPayment.createMany({
+      data: {
+        agentProfileId,
+        tier: SubscriptionTier.MONTHLY,
+        amountKobo: AGENT_MONTHLY_AMOUNT_KOBO,
+        paystackRef: reference,
+        billingPeriodStart: paidAt,
+        billingPeriodEnd: accessUntil,
+        status: 'success',
+      },
+      skipDuplicates: true,
     });
-    if (profile) {
-      await this.prisma.listing.updateMany({
-        where: { agentId: profile.userId, status: ListingStatus.PAUSED },
-        data: { status: ListingStatus.ACTIVE },
-      });
-    }
+    if (!count) return;
+
+    await tx.agentProfile.updateMany({
+      where: {
+        id: agentProfileId,
+        OR: [{ subscriptionRenewsAt: null }, { subscriptionRenewsAt: { lt: accessUntil } }],
+      },
+      data: {
+        subscriptionTier: SubscriptionTier.MONTHLY,
+        subscriptionRenewsAt: accessUntil,
+        subscriptionStatus: payment.cancelled ? SubscriptionStatus.CANCELLED : SubscriptionStatus.ACTIVE,
+        ...(subscriptionCode && { paystackSubscriptionCode: subscriptionCode }),
+      },
+    });
   }
 }

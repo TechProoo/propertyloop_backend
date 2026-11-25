@@ -212,9 +212,6 @@ export class ListingsService {
         throw new ForbiddenException('Only agents can create listings');
       }
 
-      // PropertyLoop is free for all agents — no subscription requirement and
-      // no per-tier listing cap. Every agent can create unlimited listings.
-
       assertNotObjectionable(dto.title, 'Listing title');
       assertNotObjectionable(dto.description, 'Listing description');
 

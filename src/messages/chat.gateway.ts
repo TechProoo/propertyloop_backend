@@ -14,6 +14,8 @@ import { ConfigService } from '@nestjs/config';
 import { MessagesService } from './messages.service';
 import { PrismaService } from '../prisma/prisma.service';
 import type { JwtPayload } from '../auth/strategies/jwt.strategy';
+import { Role } from '../../generated/prisma/client';
+import { agentAccessUntil, agentSubscriptionSelect } from '../agents/agent-subscription';
 
 @WebSocketGateway({
   cors: {
@@ -58,10 +60,21 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         secret: this.configService.get<string>('JWT_ACCESS_SECRET'),
       });
 
+      const user = await this.prisma.user.findUnique({
+        where: { id: payload.sub },
+        select: { role: true, isActive: true, deletedAt: true },
+      });
+      if (!user?.isActive || user.deletedAt) {
+        client.disconnect();
+        return;
+      }
+      if (user.role === Role.AGENT && !(await this.checkAgentAccess(client, payload.sub))) return;
+      if (!client.connected) return;
+
       // Attach userId to the socket for later use
       client.data.userId = payload.sub;
       client.data.email = payload.email;
-      client.data.role = payload.role;
+      client.data.role = user.role;
 
       // Track this socket
       if (!this.userSockets.has(payload.sub)) {
@@ -98,6 +111,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   }
 
   async handleDisconnect(client: Socket) {
+    clearTimeout(client.data.agentAccessTimer);
     const userId = client.data?.userId;
     if (userId && this.userSockets.has(userId)) {
       this.userSockets.get(userId)!.delete(client.id);
@@ -340,6 +354,22 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     return (
       this.userSockets.has(userId) && this.userSockets.get(userId)!.size > 0
     );
+  }
+
+  private async checkAgentAccess(client: Socket, userId: string): Promise<boolean> {
+    const profile = await this.prisma.agentProfile.findUnique({
+      where: { userId },
+      select: agentSubscriptionSelect,
+    });
+    const remaining = (agentAccessUntil(profile)?.getTime() ?? 0) - Date.now();
+    if (remaining <= 0 || !client.connected) {
+      client.disconnect();
+      return false;
+    }
+    client.data.agentAccessTimer = setTimeout(() => {
+      void this.checkAgentAccess(client, userId).catch(() => client.disconnect());
+    }, Math.min(remaining, 2_147_483_647));
+    return true;
   }
 
   private extractToken(client: Socket): string | null {

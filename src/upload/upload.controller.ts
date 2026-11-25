@@ -10,6 +10,7 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { B2Service } from '../storage/b2.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { AllowUnsubscribedAgent } from '../agents/agent-subscription';
 
 @Controller('upload')
 export class UploadController {
@@ -124,6 +125,7 @@ export class UploadController {
 
   // KYC documents are sensitive — require auth (unlike the public upload routes).
   @UseGuards(JwtAuthGuard)
+  @AllowUnsubscribedAgent()
   @Post('kyc-document')
   @UseInterceptors(
     FileInterceptor('file', { limits: { fileSize: 10 * 1024 * 1024 } }),

@@ -23,6 +23,7 @@ import {
 } from '../auth/decorators/current-user.decorator';
 import { Role } from '../../generated/prisma/client';
 import { OptionalJwtAuthGuard } from '../auth/guards/optional-jwt-auth.guard';
+import { AllowUnsubscribedAgent } from './agent-subscription';
 
 @Controller('agents')
 export class AgentsController {
@@ -46,6 +47,7 @@ export class AgentsController {
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.AGENT)
+  @AllowUnsubscribedAgent()
   @Patch('me')
   updateMe(
     @CurrentUser() user: CurrentUserData,
@@ -63,6 +65,7 @@ export class AgentsController {
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.AGENT)
+  @AllowUnsubscribedAgent()
   @Get('me/subscription')
   getSubscription(@CurrentUser() user: CurrentUserData) {
     return this.agentsService.getSubscription(user.id);
@@ -70,6 +73,7 @@ export class AgentsController {
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.AGENT)
+  @AllowUnsubscribedAgent()
   @Get('me/subscription/payments')
   getSubscriptionPayments(@CurrentUser() user: CurrentUserData) {
     return this.agentsService.getSubscriptionPayments(user.id);
@@ -77,20 +81,21 @@ export class AgentsController {
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.AGENT)
+  @AllowUnsubscribedAgent()
   @Post('me/subscription/checkout')
   initCheckout(
     @CurrentUser() user: CurrentUserData,
-    @Body() body: { tier: 'STANDARD' | 'PRO'; returnUrl?: string },
+    @Body() body: { mobile?: boolean },
   ) {
     return this.agentsService.initializeSubscriptionCheckout(
       user.id,
-      body.tier,
-      body.returnUrl,
+      body?.mobile === true,
     );
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.AGENT)
+  @AllowUnsubscribedAgent()
   @Post('me/subscription/cancel')
   cancelSubscription(@CurrentUser() user: CurrentUserData) {
     return this.agentsService.cancelSubscription(user.id);

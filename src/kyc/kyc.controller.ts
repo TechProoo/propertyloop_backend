@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
 import { KycService } from './kyc.service';
+import { AllowUnsubscribedAgent } from '../agents/agent-subscription';
 import { SubmitKycDto } from './dto/submit-kyc.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import {
@@ -8,6 +9,7 @@ import {
 } from '../auth/decorators/current-user.decorator';
 
 @UseGuards(JwtAuthGuard)
+@AllowUnsubscribedAgent()
 @Controller('kyc')
 export class KycController {
   constructor(private readonly kycService: KycService) {}

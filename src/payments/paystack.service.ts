@@ -114,7 +114,8 @@ export class PaystackService {
    */
   async verifyTransactionRaw(reference: string): Promise<Record<string, any>> {
     const response = await this.axiosInstance.get(
-      `/transaction/verify/${reference}`,
+      `/transaction/verify/${encodeURIComponent(reference)}`,
+      { timeout: 8000 },
     );
     return response.data.data;
   }
@@ -233,6 +234,7 @@ export class PaystackService {
     const response = await this.axiosInstance.post(
       '/subscription/disable',
       payload,
+      { timeout: 8000 },
     );
     return { message: response.data.message };
   }
@@ -244,7 +246,8 @@ export class PaystackService {
     plan: { plan_code: string; name: string; amount: number };
   }> {
     const response = await this.axiosInstance.get(
-      `/subscription/${subscriptionCode}`,
+      `/subscription/${encodeURIComponent(subscriptionCode)}`,
+      { timeout: 8000 },
     );
     const d = response.data.data;
     return {
@@ -273,7 +276,21 @@ export class PaystackService {
   }> {
     const response = await this.axiosInstance.post('/transaction/initialize', {
       ...payload,
-    });
+      currency: 'NGN',
+      channels: ['card'],
+    }, { timeout: 8000 });
+    return response.data.data;
+  }
+
+  async fetchPlan(code: string): Promise<{
+    amount: number;
+    currency: string;
+    interval: string;
+  }> {
+    const response = await this.axiosInstance.get(
+      `/plan/${encodeURIComponent(code)}`,
+      { timeout: 8000 },
+    );
     return response.data.data;
   }
 }

@@ -22,6 +22,7 @@ import {
 } from '../auth/decorators/current-user.decorator';
 import { Role } from '../../generated/prisma/client';
 import { PaystackService } from './paystack.service';
+import { AllowUnsubscribedAgent } from '../agents/agent-subscription';
 
 @Controller('payments')
 export class PaymentsController {
@@ -45,12 +46,13 @@ export class PaymentsController {
   }
 
   @UseGuards(JwtAuthGuard)
+  @AllowUnsubscribedAgent()
   @Get('subscription/verify/:reference')
   verifySubscription(
     @CurrentUser() user: CurrentUserData,
     @Param('reference') reference: string,
   ) {
-    // Verify-on-return for the mobile agent subscription checkout — activates
+    // Verify-on-return for agent subscription checkout — activates
     // the plan immediately instead of waiting on the charge.success webhook.
     return this.paymentsService.verifySubscriptionPayment(user.id, reference);
   }
@@ -152,11 +154,7 @@ export class PaymentsController {
       // and email_token. Persist them so cancel/disable doesn't need a
       // fallback API round-trip.
       await this.paymentsService.handleSubscriptionCreate(event.data);
-    } else if (
-      event.event === 'invoices.create' ||
-      event.event === 'subscription.charge.success'
-    ) {
-      // Paystack fires this on recurring subscription renewals
+    } else if (event.event === 'invoice.update') {
       await this.paymentsService.handleSubscriptionRenewal(event.data);
     } else if (
       event.event === 'invoice.payment_failed' ||
@@ -164,6 +162,7 @@ export class PaymentsController {
     ) {
       await this.paymentsService.handleSubscriptionPaymentFailed(event.data);
     } else if (
+      event.event === 'subscription.not_renew' ||
       event.event === 'subscription.disable' ||
       event.event === 'subscription.deactivate'
     ) {

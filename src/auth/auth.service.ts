@@ -11,11 +11,8 @@ import * as bcrypt from 'bcrypt';
 import * as crypto from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { MailService } from '../mail/mail.service';
-import {
-  Role,
-  SubscriptionStatus,
-  SubscriptionTier,
-} from '../../generated/prisma/client';
+import { Role, SubscriptionTier } from '../../generated/prisma/client';
+import { agentAccessUntil } from '../agents/agent-subscription';
 import { SignupDto } from './dto/signup.dto';
 import { LoginDto } from './dto/login.dto';
 import {
@@ -163,12 +160,7 @@ export class AuthService {
               agencyName: dto.agent!.agencyName,
               licenseNumber, // normalized above; null when not provided
               businessAddress: dto.agent!.businessAddress,
-              // New agents start on the FREE tier (capped at 3 active
-              // listings). Waitlisted/early agents get upgraded to the
-              // free-forever FOUNDING tier below; everyone else pays to lift
-              // the cap. Status is ACTIVE so the free 3 listings are usable.
-              subscriptionTier: SubscriptionTier.FREE,
-              subscriptionStatus: SubscriptionStatus.ACTIVE,
+              subscriptionTier: SubscriptionTier.MONTHLY,
             },
           },
         }),
@@ -183,10 +175,6 @@ export class AuthService {
         }),
       },
     });
-
-    // NOTE: The free-forever FOUNDING tier is now frozen to accounts that
-    // already hold it — new signups (waitlisted or not) start on FREE (3
-    // listings) and pay to lift the cap. See agentProfile.create above.
 
     // They abandoned the signup form at some point and we captured the email
     // for follow-up — close that off now they've actually registered, so they
@@ -929,6 +917,7 @@ export class AuthService {
       ...this.toPublicUser(user),
       buyerProfile: user.buyerProfile,
       agentProfile: user.agentProfile,
+      agentAccessUntil: agentAccessUntil(user.agentProfile),
       vendorProfile: user.vendorProfile,
       settings: user.settings,
       // Null for everyone who is not staff. The portal checks this and the

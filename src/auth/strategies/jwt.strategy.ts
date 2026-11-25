@@ -4,6 +4,7 @@ import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { PrismaService } from '../../prisma/prisma.service';
 import { Role } from '../../../generated/prisma/client';
+import { agentAccessUntil, agentSubscriptionSelect } from '../../agents/agent-subscription';
 
 export interface JwtPayload {
   sub: string; // user id
@@ -36,6 +37,7 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
         role: true,
         isActive: true,
         deletedAt: true,
+        agentProfile: { select: agentSubscriptionSelect },
       },
     });
 
@@ -43,6 +45,7 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
       throw new UnauthorizedException('Invalid or revoked session');
     }
 
-    return user;
+    const { agentProfile, ...sessionUser } = user;
+    return { ...sessionUser, agentAccessUntil: agentAccessUntil(agentProfile) };
   }
 }

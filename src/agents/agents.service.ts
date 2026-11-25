@@ -3,7 +3,9 @@ import {
   Injectable,
   NotFoundException,
   BadRequestException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
 import { assertNotObjectionable } from '../common/content-filter';
@@ -17,6 +19,11 @@ import { ListAgentsDto } from './dto/list-agents.dto';
 import { UpdateAgentProfileDto } from './dto/update-agent-profile.dto';
 import { CreateAgentReviewDto } from './dto/create-review.dto';
 import { PaystackService } from '../payments/paystack.service';
+import {
+  agentAccessUntil,
+  AGENT_MONTHLY_AMOUNT_KOBO,
+  AGENT_MONTHLY_PLAN_KEY,
+} from './agent-subscription';
 
 @Injectable()
 export class AgentsService {
@@ -388,6 +395,7 @@ export class AgentsService {
         subscriptionStatus: true,
         subscriptionRenewsAt: true,
         paystackSubscriptionCode: true,
+        subscriptionCheckout: { select: { reference: true } },
       },
     });
     if (!profile) throw new ForbiddenException('Agent profile not found');
@@ -397,6 +405,9 @@ export class AgentsService {
       status: profile.subscriptionStatus,
       renewsAt: profile.subscriptionRenewsAt,
       paystackSubscriptionCode: profile.paystackSubscriptionCode,
+      accessUntil: agentAccessUntil(profile),
+      pendingReference: profile.subscriptionCheckout?.reference ?? null,
+      amountKobo: AGENT_MONTHLY_AMOUNT_KOBO,
     };
   }
 
@@ -426,54 +437,108 @@ export class AgentsService {
 
   async initializeSubscriptionCheckout(
     userId: string,
-    tier: 'STANDARD' | 'PRO',
-    returnUrl?: string,
-  ): Promise<{ paymentUrl: string; reference: string }> {
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      include: { agentProfile: true },
-    });
-    if (!user || !user.agentProfile) {
-      throw new ForbiddenException('Agent profile not found');
-    }
-
-    const planEnvKey =
-      tier === 'PRO' ? 'PAYSTACK_PLAN_PRO' : 'PAYSTACK_PLAN_STANDARD';
-    const planCode = this.configService.get<string>(planEnvKey);
+    mobile: boolean,
+  ): Promise<{ paymentUrl: string | null; reference: string }> {
+    const planCode = this.configService.get<string>(AGENT_MONTHLY_PLAN_KEY);
     if (!planCode) {
-      throw new BadRequestException(
-        `Paystack plan code for ${tier} not configured. Set ${planEnvKey} in .env`,
-      );
+      throw new ServiceUnavailableException('Agent checkout is temporarily unavailable.');
     }
 
-    const amountKobo = tier === 'PRO' ? 2_000_000 : 500_000; // ₦20,000 (Premium) / ₦5,000 (Standard)
-    const reference = `PLSUB-${user.agentProfile.id}-${tier}-${Date.now()}`;
-    // The mobile app passes its own deep link. Paystack won't redirect to a
-    // custom app scheme, so wrap it in our https bounce page; the web app falls
-    // back to the site callback.
-    const frontendUrl =
-      this.configService.get<string>('FRONTEND_URL') ||
-      'https://propertyloop.ng';
-    const callbackUrl = returnUrl
-      ? this.paystackService.buildMobileReturnUrl(returnUrl)
-      : `${frontendUrl}/agent/subscription/callback?ref=${reference}`;
-
-    const { authorization_url } =
-      await this.paystackService.initializeSubscriptionTransaction({
-        email: user.email,
-        amount: amountKobo,
-        plan: planCode,
-        reference,
-        callback_url: callbackUrl,
-        metadata: {
-          agentProfileId: user.agentProfile.id,
-          userId: user.id,
-          tier,
-          type: 'agent_subscription',
+    // Serialize checkout creation for this account across devices. A pending
+    // link remains reusable if the agent closes the browser before paying.
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "AgentProfile" WHERE "userId" = ${userId} FOR UPDATE`;
+      const profile = await tx.agentProfile.findUnique({
+        where: { userId },
+        include: {
+          user: { select: { email: true, emailVerifiedAt: true, isActive: true } },
+          subscriptionCheckout: true,
         },
       });
+      if (!profile?.user.isActive) throw new ForbiddenException('Agent profile not found');
+      if (!profile.user.emailVerifiedAt) {
+        throw new ForbiddenException('Verify your email before starting your subscription.');
+      }
+      if ((agentAccessUntil(profile)?.getTime() ?? 0) > Date.now()) {
+        throw new BadRequestException('Your current paid period has not ended.');
+      }
 
-    return { paymentUrl: authorization_url, reference };
+      const pending = profile.subscriptionCheckout;
+      if (pending) {
+        const transaction = await this.paystackService.verifyTransactionRaw(pending.reference);
+        if (transaction.status === 'success') {
+          return { reference: pending.reference, paymentUrl: null };
+        }
+        if (transaction.status !== 'failed') {
+          return { reference: pending.reference, paymentUrl: pending.paymentUrl };
+        }
+      }
+
+      const plan = await this.paystackService.fetchPlan(planCode);
+      if (
+        plan.amount !== AGENT_MONTHLY_AMOUNT_KOBO ||
+        plan.currency !== 'NGN' ||
+        plan.interval !== 'monthly'
+      ) {
+        throw new ServiceUnavailableException('Agent checkout is temporarily unavailable.');
+      }
+
+      // Retire an expired legacy subscription or a failed monthly subscription
+      // before starting another recurring charge for the same agent.
+      if (profile.paystackSubscriptionCode) {
+        const existing = await this.paystackService.fetchSubscription(profile.paystackSubscriptionCode);
+        if (
+          profile.subscriptionTier === SubscriptionTier.MONTHLY &&
+          existing.status === 'active' &&
+          Date.parse(existing.next_payment_date) > Date.now()
+        ) {
+          throw new BadRequestException('Your automatic renewal may still be processing. Refresh billing shortly.');
+        }
+        if (existing.status === 'active' || existing.status === 'attention') {
+          const token = existing.email_token ?? profile.paystackEmailToken;
+          if (!token) throw new ServiceUnavailableException('Could not restart billing. Contact support.');
+          await this.paystackService.disableSubscription({
+            code: profile.paystackSubscriptionCode,
+            token,
+          });
+        }
+        await tx.agentProfile.update({
+          where: { id: profile.id },
+          data: { paystackSubscriptionCode: null, paystackEmailToken: null },
+        });
+      }
+
+      const reference = `PLSUB-${randomUUID()}`;
+      const frontendUrl = this.configService.get<string>('FRONTEND_URL') || 'https://propertyloop.ng';
+      const callbackUrl = mobile
+        ? this.paystackService.buildMobileReturnUrl('propertyloopmobile://agent-billing')
+        : new URL(`/agent/subscription/callback?ref=${reference}`, frontendUrl).toString();
+      if (!callbackUrl.startsWith('https://') && mobile) {
+        throw new ServiceUnavailableException('Mobile checkout is temporarily unavailable.');
+      }
+
+      const { authorization_url: paymentUrl } =
+        await this.paystackService.initializeSubscriptionTransaction({
+          email: profile.user.email,
+          amount: AGENT_MONTHLY_AMOUNT_KOBO,
+          plan: planCode,
+          reference,
+          callback_url: callbackUrl,
+          metadata: {
+            agentProfileId: profile.id,
+            userId,
+            tier: SubscriptionTier.MONTHLY,
+            type: 'agent_subscription',
+          },
+        });
+
+      await tx.agentSubscriptionCheckout.upsert({
+        where: { agentProfileId: profile.id },
+        create: { agentProfileId: profile.id, reference, paymentUrl },
+        update: { reference, paymentUrl },
+      });
+      return { paymentUrl, reference };
+    }, { timeout: 45000 });
   }
 
   async cancelSubscription(userId: string): Promise<{ success: boolean }> {
@@ -486,117 +551,25 @@ export class AgentsService {
         subscriptionStatus: true,
       },
     });
-    if (!profile) throw new ForbiddenException('Agent profile not found');
-    if (!profile.paystackSubscriptionCode) {
-      throw new BadRequestException('No active Paystack subscription found');
+    if (!profile) return { success: true };
+    const code = profile.paystackSubscriptionCode;
+    if (!code || profile.subscriptionStatus === SubscriptionStatus.CANCELLED) {
+      return { success: true };
     }
 
-    // Disabling a Paystack subscription requires both the subscription_code
-    // and the email_token (issued on subscription creation). We persist the
-    // token on charge.success; for any pre-existing subscription that
-    // predates persistence we fall back to /subscription/:code.
-    let emailToken = profile.paystackEmailToken;
-    if (!emailToken) {
-      const fetched = await this.paystackService.fetchSubscription(
-        profile.paystackSubscriptionCode,
-      );
-      emailToken = fetched.email_token;
-      if (emailToken) {
-        await this.prisma.agentProfile.update({
-          where: { id: profile.id },
-          data: { paystackEmailToken: emailToken },
-        });
+    const subscription = await this.paystackService.fetchSubscription(code);
+    if (subscription.status === 'active' || subscription.status === 'attention') {
+      const token = subscription.email_token ?? profile.paystackEmailToken;
+      if (!token) {
+        throw new ServiceUnavailableException('Could not stop automatic renewal. Contact support.');
       }
+      await this.paystackService.disableSubscription({ code, token });
     }
 
-    if (!emailToken) {
-      throw new BadRequestException(
-        'Unable to retrieve Paystack email token for this subscription. Please contact support.',
-      );
-    }
-
-    await this.paystackService.disableSubscription({
-      code: profile.paystackSubscriptionCode,
-      token: emailToken,
-    });
-
-    // Mark locally as CANCELLED. The subscription.disable webhook will fire
-    // shortly after and confirm the state — handler is idempotent.
-    await this.prisma.agentProfile.update({
-      where: { id: profile.id },
+    await this.prisma.agentProfile.updateMany({
+      where: { id: profile.id, paystackSubscriptionCode: code },
       data: { subscriptionStatus: SubscriptionStatus.CANCELLED },
     });
-
     return { success: true };
-  }
-
-  // ─── Called by webhook on subscription charge success ─────────────────────
-
-  async handleSubscriptionPayment(data: {
-    reference: string;
-    agentProfileId: string;
-    tier: SubscriptionTier;
-    amountKobo: number;
-    subscriptionCode: string;
-    customerCode: string;
-    nextPaymentDate: string;
-  }) {
-    const billingStart = new Date();
-    const billingEnd = new Date(data.nextPaymentDate);
-
-    await Promise.all([
-      this.prisma.agentProfile.update({
-        where: { id: data.agentProfileId },
-        data: {
-          subscriptionTier: data.tier,
-          subscriptionStatus: SubscriptionStatus.ACTIVE,
-          subscriptionRenewsAt: billingEnd,
-          paystackSubscriptionCode: data.subscriptionCode,
-          paystackCustomerCode: data.customerCode,
-        },
-      }),
-      this.prisma.subscriptionPayment.create({
-        data: {
-          agentProfileId: data.agentProfileId,
-          tier: data.tier,
-          amountKobo: data.amountKobo,
-          paystackRef: data.reference,
-          billingPeriodStart: billingStart,
-          billingPeriodEnd: billingEnd,
-          status: 'success',
-        },
-      }),
-    ]);
-
-    // Re-activate all paused listings owned by this agent
-    const profile = await this.prisma.agentProfile.findUnique({
-      where: { id: data.agentProfileId },
-      select: { userId: true },
-    });
-    if (profile) {
-      await this.prisma.listing.updateMany({
-        where: { agentId: profile.userId, status: ListingStatus.PAUSED },
-        data: { status: ListingStatus.ACTIVE },
-      });
-    }
-  }
-
-  async handleSubscriptionLapsed(agentProfileId: string) {
-    const profile = await this.prisma.agentProfile.findUnique({
-      where: { id: agentProfileId },
-      select: { userId: true, subscriptionStatus: true },
-    });
-    if (!profile) return;
-
-    // Move to LAPSED and pause all active listings
-    await this.prisma.agentProfile.update({
-      where: { id: agentProfileId },
-      data: { subscriptionStatus: SubscriptionStatus.LAPSED },
-    });
-
-    await this.prisma.listing.updateMany({
-      where: { agentId: profile.userId, status: ListingStatus.ACTIVE },
-      data: { status: ListingStatus.PAUSED },
-    });
   }
 }

@@ -14,6 +14,7 @@ import {
 } from '@nestjs/common';
 import { Request, Response } from 'express';
 import { AuthService } from './auth.service';
+import { AllowUnsubscribedAgent } from '../agents/agent-subscription';
 import { SignupDto } from './dto/signup.dto';
 import { LoginDto } from './dto/login.dto';
 import {
@@ -72,6 +73,7 @@ function refreshCookieOptions(req?: Request) {
   };
 }
 
+@AllowUnsubscribedAgent()
 @Controller('auth')
 export class AuthController {
   constructor(private readonly authService: AuthService) {}

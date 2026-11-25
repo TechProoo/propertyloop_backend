@@ -9,6 +9,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { UsersService } from './users.service';
+import { AllowUnsubscribedAgent } from '../agents/agent-subscription';
 import { UpdateProfileDto } from './dto/update-profile.dto';
 import { UpdateSettingsDto } from './dto/update-settings.dto';
 import { UpdateBuyerProfileDto } from './dto/update-buyer-profile.dto';
@@ -21,6 +22,7 @@ import {
   CurrentUserData,
 } from '../auth/decorators/current-user.decorator';
 
+@AllowUnsubscribedAgent()
 @UseGuards(JwtAuthGuard)
 @Controller('users')
 export class UsersController {
