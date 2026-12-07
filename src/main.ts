@@ -3,7 +3,7 @@ import { ValidationPipe } from '@nestjs/common';
 import helmet from 'helmet';
 import compression = require('compression');
 import cookieParser = require('cookie-parser');
-import { json, urlencoded } from 'express';
+import { json, urlencoded, type Request, type Response, type NextFunction } from 'express';
 import { AppModule } from './app.module';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 
@@ -78,6 +78,21 @@ async function bootstrap() {
     rawBody: true,
     cors: { origin: corsOrigin, credentials: true },
   });
+  app.getHttpAdapter().get('/healthz', (_req: Request, res: Response) => {
+    res.set('Cache-Control', 'no-store').status(200).json({ status: 'ok' });
+  });
+  // Keep the signed payment webhook available for charges already in flight.
+  if (process.env.PROPERTYLOOP_MAINTENANCE !== 'off') {
+    app.use((req: Request, res: Response, next: NextFunction) => {
+      if (req.method === 'POST' && req.path === '/api/payments/webhook') return next();
+      res.set('Cache-Control', 'no-store');
+      res.set('Retry-After', '300').status(503).json({
+        statusCode: 503,
+        code: 'PROPERTYLOOP_MAINTENANCE',
+        message: 'PropertyLoop is currently undergoing maintenance.',
+      });
+    });
+  }
   // Behind Railway/Render's proxy: trust X-Forwarded-* so req.secure reflects
   // the original HTTPS scheme (used to set SameSite=None; Secure cookies) and
   // req.ip is the real client IP (used for rate limiting).

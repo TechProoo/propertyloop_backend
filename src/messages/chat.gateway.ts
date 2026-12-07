@@ -18,6 +18,8 @@ import { Role } from '../../generated/prisma/client';
 import { agentAccessUntil, agentSubscriptionSelect } from '../agents/agent-subscription';
 
 @WebSocketGateway({
+  allowRequest: (_req: unknown, done: (error: string | null, allowed: boolean) => void) =>
+    done(null, process.env.PROPERTYLOOP_MAINTENANCE === 'off'),
   cors: {
     origin: [
       'http://localhost:5173',
