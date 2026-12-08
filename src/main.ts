@@ -82,7 +82,7 @@ async function bootstrap() {
     res.set('Cache-Control', 'no-store').status(200).json({ status: 'ok' });
   });
   // Keep the signed payment webhook available for charges already in flight.
-  if (process.env.PROPERTYLOOP_MAINTENANCE !== 'off') {
+  if (process.env.PROPERTYLOOP_MAINTENANCE === 'on') {
     app.use((req: Request, res: Response, next: NextFunction) => {
       if (req.method === 'POST' && req.path === '/api/payments/webhook') return next();
       res.set('Cache-Control', 'no-store');

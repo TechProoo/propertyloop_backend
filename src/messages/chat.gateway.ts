@@ -19,7 +19,7 @@ import { agentAccessUntil, agentSubscriptionSelect } from '../agents/agent-subsc
 
 @WebSocketGateway({
   allowRequest: (_req: unknown, done: (error: string | null, allowed: boolean) => void) =>
-    done(null, process.env.PROPERTYLOOP_MAINTENANCE === 'off'),
+    done(null, process.env.PROPERTYLOOP_MAINTENANCE !== 'on'),
   cors: {
     origin: [
       'http://localhost:5173',
