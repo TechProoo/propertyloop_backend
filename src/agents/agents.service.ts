@@ -469,7 +469,12 @@ export class AgentsService {
         if (transaction.status === 'success') {
           return { reference: pending.reference, paymentUrl: null };
         }
-        if (transaction.status !== 'failed') {
+        // An abandoned link created before a price change still charges the old
+        // amount, so replace it instead of resuming it.
+        const outdated =
+          transaction.status === 'abandoned' &&
+          transaction.amount !== AGENT_MONTHLY_AMOUNT_KOBO;
+        if (transaction.status !== 'failed' && !outdated) {
           return { reference: pending.reference, paymentUrl: pending.paymentUrl };
         }
       }

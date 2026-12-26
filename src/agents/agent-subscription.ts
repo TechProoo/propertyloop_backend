@@ -4,7 +4,8 @@ import {
   SubscriptionTier,
 } from '../../generated/prisma/client';
 
-export const AGENT_MONTHLY_AMOUNT_KOBO = 5_000_000;
+/** Promo price: ₦5,000 (was ₦50,000). Must equal the Paystack plan amount. */
+export const AGENT_MONTHLY_AMOUNT_KOBO = 500_000;
 export const AGENT_MONTHLY_PLAN_KEY = 'PAYSTACK_PLAN_AGENT_MONTHLY';
 export const ALLOW_UNSUBSCRIBED_AGENT = 'allowUnsubscribedAgent';
 export const AllowUnsubscribedAgent = () =>

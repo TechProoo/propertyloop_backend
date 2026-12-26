@@ -77,7 +77,7 @@ describe('agent subscription payments', () => {
     });
   });
 
-  it.each([{ amount: 500_000 }, { status: 'pending' }, { currency: 'USD' }])(
+  it.each([{ amount: 5_000_000 }, { status: 'pending' }, { currency: 'USD' }])(
     'rejects a charge that does not meet the plan requirements (%j)',
     async (overrides) => {
       await service.handleSubscriptionChargeSuccess({
