@@ -19,6 +19,11 @@ import { SendEmailDto } from '../mail/dto/send-email.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
+import {
+  CurrentUser,
+  CurrentUserData,
+} from '../auth/decorators/current-user.decorator';
+import { AllowUnsubscribedAgent } from '../agents/agent-subscription';
 import { Role } from '../../generated/prisma/client';
 
 @Controller('waitlist')
@@ -33,11 +38,15 @@ export class WaitlistController {
     return this.waitlistService.create(createWaitlistDto);
   }
 
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN)
   @Get()
   findAll() {
     return this.waitlistService.findAll();
   }
 
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN)
   @Get('export')
   async export(@Response() res: ExpressResponse) {
     const csv = await this.waitlistService.export();
@@ -51,9 +60,15 @@ export class WaitlistController {
     return this.waitlistService.prefillFromToken(token);
   }
 
+  /**
+   * Called by onboarding straight after signup, so a new agent has an account
+   * but no subscription yet.
+   */
+  @UseGuards(JwtAuthGuard)
+  @AllowUnsubscribedAgent()
   @Patch(':id/activate')
-  activate(@Param('id') id: string) {
-    return this.waitlistService.activate(id);
+  activate(@Param('id') id: string, @CurrentUser() user: CurrentUserData) {
+    return this.waitlistService.activate(id, user.email);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)

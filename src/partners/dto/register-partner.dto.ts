@@ -65,8 +65,8 @@ export class RegisterPartnerDto {
 
   /**
    * The password they will sign in with. Optional only because somebody
-   * who already has a PropertyLoop account keeps the one they have — a
-   * registration cannot change an existing account's password.
+   * who already has a PropertyLoop account keeps the one they have (and must
+   * be signed in to it) — a registration cannot change an existing account's password.
    */
   @IsOptional()
   @IsString()

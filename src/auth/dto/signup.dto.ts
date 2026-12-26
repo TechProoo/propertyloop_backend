@@ -1,6 +1,6 @@
 import {
   IsEmail,
-  IsEnum,
+  IsIn,
   IsNotEmpty,
   IsOptional,
   IsString,
@@ -11,6 +11,16 @@ import {
 import { Type } from 'class-transformer';
 import { Role } from '../../../generated/prisma/client';
 import { NormalizePhone } from '../../common/phone';
+
+/**
+ * Roles a member of the public may give themselves. ADMIN is deliberately
+ * absent: admins are only ever created by scripts/create-admin.ts.
+ */
+export const PUBLIC_SIGNUP_ROLES: Role[] = [
+  Role.BUYER,
+  Role.AGENT,
+  Role.VENDOR,
+];
 
 export class BuyerSignupDataDto {
   @IsString()
@@ -80,7 +90,7 @@ export class SignupDto {
   @IsOptional()
   phone?: string;
 
-  @IsEnum(Role)
+  @IsIn(PUBLIC_SIGNUP_ROLES)
   role: Role;
 
   /**

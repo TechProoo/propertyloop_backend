@@ -13,7 +13,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { MailService } from '../mail/mail.service';
 import { Role, SubscriptionTier } from '../../generated/prisma/client';
 import { agentAccessUntil } from '../agents/agent-subscription';
-import { SignupDto } from './dto/signup.dto';
+import { PUBLIC_SIGNUP_ROLES, SignupDto } from './dto/signup.dto';
 import { LoginDto } from './dto/login.dto';
 import {
   ForgotPasswordDto,
@@ -84,6 +84,12 @@ export class AuthService {
   // ─────────────────────────────────────────────────────────────────────────
 
   async signup(dto: SignupDto, meta: SessionMeta) {
+    // The DTO already rejects this. Repeated here because the cost of the
+    // validation being loosened one day is a stranger with an admin account.
+    if (!PUBLIC_SIGNUP_ROLES.includes(dto.role)) {
+      throw new BadRequestException('You cannot sign up with that role');
+    }
+
     const existing = await this.prisma.user.findUnique({
       where: { email: dto.email.toLowerCase() },
     });

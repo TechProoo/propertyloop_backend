@@ -1,9 +1,11 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
   Optional,
+  UnauthorizedException,
 } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
 import * as crypto from 'crypto';
@@ -85,7 +87,10 @@ export class PartnersService {
    * not a preference — Listing.agentId is required, so without an account a
    * partner could never be credited on anything they bring in.
    */
-  async register(dto: RegisterPartnerDto) {
+  async register(
+    dto: RegisterPartnerDto,
+    caller: { userId?: string; sentToken?: boolean } = {},
+  ) {
     if (!dto.consentedToTerms) {
       throw new BadRequestException(
         'Please confirm the terms before registering',
@@ -107,6 +112,20 @@ export class PartnersService {
     if (existingUser?.agentPartner) {
       throw new BadRequestException(
         `You are already registered as partner ${existingUser.agentPartner.code}. Check your email for your link.`,
+      );
+    }
+
+    // Upgrading an account changes its role and says where its commission is
+    // paid, so knowing the email address is not enough: the owner has to be
+    // signed in to it.
+    if (existingUser && existingUser.id !== caller.userId) {
+      // An expired session is a 401 so the client refreshes it and retries,
+      // rather than telling somebody who is signed in to sign in.
+      if (caller.sentToken && !caller.userId) {
+        throw new UnauthorizedException('Your session has expired');
+      }
+      throw new ConflictException(
+        'This email already has a PropertyLoop account. Sign in to that account first, then register as a partner.',
       );
     }
 

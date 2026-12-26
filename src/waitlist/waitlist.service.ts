@@ -1,4 +1,10 @@
-import { Injectable, ConflictException, BadRequestException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { MailService } from '../mail/mail.service';
 import { CreateWaitlistDto } from './dto/create-waitlist.dto';
@@ -351,9 +357,13 @@ export class WaitlistService {
     };
   }
 
-  async activate(id: string) {
+  /** Marks an entry as signed up. Only the person it belongs to may do it. */
+  async activate(id: string, email: string) {
     const entry = await this.prisma.waitlistEntry.findUnique({ where: { id } });
     if (!entry) throw new NotFoundException('Waitlist entry not found');
+    if (entry.email.trim().toLowerCase() !== email.trim().toLowerCase()) {
+      throw new ForbiddenException('This waitlist entry is not yours');
+    }
     return this.prisma.waitlistEntry.update({
       where: { id },
       data: { activated: true, activatedAt: new Date() },

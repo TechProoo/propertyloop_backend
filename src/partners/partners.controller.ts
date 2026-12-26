@@ -8,6 +8,7 @@ import {
   ParseIntPipe,
   Post,
   Query,
+  Req,
   UseGuards,
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
@@ -16,6 +17,8 @@ import { RegisterPartnerDto } from './dto/register-partner.dto';
 import { IntroduceBuyerDto } from './dto/introduce-buyer.dto';
 import { UpdatePartnerDto } from './dto/update-partner.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { OptionalJwtAuthGuard } from '../auth/guards/optional-jwt-auth.guard';
+import { AllowUnsubscribedAgent } from '../agents/agent-subscription';
 import {
   CurrentUser,
   CurrentUserData,
@@ -32,11 +35,23 @@ export class PartnersController {
    * Rate limited well below the global 30/min: a recruitment link gets
    * posted in WhatsApp groups, which is exactly where a script would find
    * it, and each call creates a User row.
+   *
+   * The optional session only matters when the email already has an account:
+   * upgrading that account needs its owner to be signed in.
    */
+  @UseGuards(OptionalJwtAuthGuard)
+  @AllowUnsubscribedAgent()
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @Post('register')
-  register(@Body() dto: RegisterPartnerDto) {
-    return this.service.register(dto);
+  register(
+    @Body() dto: RegisterPartnerDto,
+    @Req()
+    req: { user?: CurrentUserData; headers: { authorization?: string } },
+  ) {
+    return this.service.register(dto, {
+      userId: req.user?.id,
+      sentToken: Boolean(req.headers.authorization),
+    });
   }
 
   /** Used by the form to confirm a referral code as it is typed. */
