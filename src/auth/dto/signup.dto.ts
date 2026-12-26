@@ -38,10 +38,12 @@ export class BuyerSignupDataDto {
   budgetRange?: string;
 }
 
+// Everything here is optional: agents fill it in from their profile after
+// signing up. Older app versions still send it with the signup.
 export class AgentSignupDataDto {
   @IsString()
-  @IsNotEmpty()
-  agencyName: string;
+  @IsOptional()
+  agencyName?: string;
 
   // Optional — agents can register without a CAC/RC or professional
   // registration number. Left blank, it's stored as NULL.
@@ -50,8 +52,8 @@ export class AgentSignupDataDto {
   licenseNumber?: string;
 
   @IsString()
-  @IsNotEmpty()
-  businessAddress: string;
+  @IsOptional()
+  businessAddress?: string;
 }
 
 export class VendorSignupDataDto {

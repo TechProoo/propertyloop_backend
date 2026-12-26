@@ -211,6 +211,12 @@ export class ListingsService {
       if (!agent || agent.role !== Role.AGENT || !agent.agentProfile) {
         throw new ForbiddenException('Only agents can create listings');
       }
+      // Signup no longer asks for it, and buyers see it on every listing.
+      if (!agent.agentProfile.agencyName.trim()) {
+        throw new BadRequestException(
+          'Add your agency name to your profile before publishing a listing. If you work alone, use "Independent agent".',
+        );
+      }
 
       assertNotObjectionable(dto.title, 'Listing title');
       assertNotObjectionable(dto.description, 'Listing description');
@@ -270,9 +276,14 @@ export class ListingsService {
       return this.serialize(listing);
     } catch (err: any) {
       // Surface as much detail as possible in Render logs. Keep the
-      // ForbiddenException pass-through intact so the existing 403 still
-      // bubbles up as a 403, not a 500.
-      if (err instanceof ForbiddenException) throw err;
+      // pass-through of our own 400s and 403s intact so their messages still
+      // reach the agent instead of becoming a 500.
+      if (
+        err instanceof ForbiddenException ||
+        err instanceof BadRequestException
+      ) {
+        throw err;
+      }
       console.error('[listings.create] failed', {
         agentId,
         title: dto?.title,
@@ -738,7 +749,7 @@ export class ListingsService {
             avatarUrl: agent.avatarUrl,
             phone: agent.phone,
             email: agent.email,
-            agency: agent.agentProfile?.agencyName ?? null,
+            agency: agent.agentProfile?.agencyName || null,
             rating: agent.agentProfile?.rating ?? 0,
             listingsCount: agent.agentProfile?.listingsCount ?? 0,
             soldRentedCount: agent.agentProfile?.soldRentedCount ?? 0,

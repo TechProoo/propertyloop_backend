@@ -77,4 +77,25 @@ describe('POST /auth/signup roles', () => {
     expect(res.status).toBe(201);
     expect(res.body.user.role).toBe(role);
   });
+
+  it.each([{}, { agent: {} }])(
+    'lets an agent sign up without agency details (%j)',
+    async (extra) => {
+      expect((await signup({ role: 'AGENT', ...extra })).status).toBe(201);
+      expect(created.agentProfile.create).toMatchObject({
+        agencyName: '',
+        businessAddress: '',
+        licenseNumber: null,
+      });
+    },
+  );
+
+  it('keeps the agency details older apps still send', async () => {
+    const agent = { agencyName: ' Obi Homes ', businessAddress: 'Lekki' };
+    await signup({ role: 'AGENT', agent });
+    expect(created.agentProfile.create).toMatchObject({
+      agencyName: 'Obi Homes',
+      businessAddress: 'Lekki',
+    });
+  });
 });

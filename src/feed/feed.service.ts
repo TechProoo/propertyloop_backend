@@ -412,9 +412,9 @@ export class FeedService {
       bio: user.bio,
       createdAt: user.createdAt,
       verified,
-      agency: user.agentProfile?.agencyName ?? null,
+      agency: user.agentProfile?.agencyName || null,
       website: user.agentProfile?.website ?? null,
-      businessAddress: user.agentProfile?.businessAddress ?? null,
+      businessAddress: user.agentProfile?.businessAddress || null,
       specialty: user.agentProfile?.specialty ?? [],
       serviceCategory: user.vendorProfile?.serviceCategory ?? null,
       serviceArea: user.vendorProfile?.serviceArea ?? null,
@@ -568,7 +568,7 @@ export class FeedService {
       verified: Boolean(
         u.agentProfile?.verified || u.vendorProfile?.verified,
       ),
-      agency: u.agentProfile?.agencyName ?? null,
+      agency: u.agentProfile?.agencyName || null,
       serviceCategory: u.vendorProfile?.serviceCategory ?? null,
     };
   }

@@ -1,4 +1,5 @@
 import {
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -188,6 +189,20 @@ export class AgentsService {
 
     assertNotObjectionable(dto.bio, 'Bio');
 
+    // Blank clears it. It is unique, so blanks are stored as NULL, not ''.
+    const licenseNumber = dto.licenseNumber?.trim() || null;
+    if (licenseNumber) {
+      const holder = await this.prisma.agentProfile.findUnique({
+        where: { licenseNumber },
+        select: { userId: true },
+      });
+      if (holder && holder.userId !== userId) {
+        throw new ConflictException(
+          'An agent with this license number is already registered',
+        );
+      }
+    }
+
     const updated = await this.prisma.user.update({
       where: { id: userId },
       data: {
@@ -198,10 +213,13 @@ export class AgentsService {
         ...(dto.avatarUrl !== undefined && { avatarUrl: dto.avatarUrl }),
         agentProfile: {
           update: {
-            ...(dto.agencyName !== undefined && { agencyName: dto.agencyName }),
-            ...(dto.businessAddress !== undefined && {
-              businessAddress: dto.businessAddress,
+            ...(dto.agencyName !== undefined && {
+              agencyName: dto.agencyName.trim(),
             }),
+            ...(dto.businessAddress !== undefined && {
+              businessAddress: dto.businessAddress.trim(),
+            }),
+            ...(dto.licenseNumber !== undefined && { licenseNumber }),
             ...(dto.yearsExperience !== undefined && {
               yearsExperience: dto.yearsExperience,
             }),
@@ -363,7 +381,7 @@ export class AgentsService {
       phone: user.phone,
       email: user.email,
       bio: user.bio,
-      agency: p?.agencyName ?? null,
+      agency: p?.agencyName || null,
       yearsExperience: p?.yearsExperience ?? 0,
       specialty: p?.specialty ?? [],
       website: p?.website ?? null,
@@ -380,7 +398,7 @@ export class AgentsService {
       ...this.serializePublic(user),
       // Sensitive fields visible only to the owner
       licenseNumber: user.agentProfile?.licenseNumber,
-      businessAddress: user.agentProfile?.businessAddress,
+      businessAddress: user.agentProfile?.businessAddress || null,
       settings: user.settings,
     };
   }

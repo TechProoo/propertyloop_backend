@@ -98,9 +98,6 @@ export class AuthService {
     }
 
     // Role-specific validation
-    if (dto.role === Role.AGENT && !dto.agent) {
-      throw new BadRequestException('Agent profile data is required');
-    }
     if (dto.role === Role.VENDOR && !dto.vendor) {
       throw new BadRequestException('Vendor profile data is required');
     }
@@ -163,9 +160,10 @@ export class AuthService {
         ...(dto.role === Role.AGENT && {
           agentProfile: {
             create: {
-              agencyName: dto.agent!.agencyName,
+              // Blank until the agent fills them in from their profile.
+              agencyName: dto.agent?.agencyName?.trim() ?? '',
               licenseNumber, // normalized above; null when not provided
-              businessAddress: dto.agent!.businessAddress,
+              businessAddress: dto.agent?.businessAddress?.trim() ?? '',
               subscriptionTier: SubscriptionTier.MONTHLY,
             },
           },

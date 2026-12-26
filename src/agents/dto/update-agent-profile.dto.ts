@@ -20,6 +20,7 @@ export class UpdateAgentProfileDto {
   // AgentProfile fields
   @IsString() @IsOptional() @MaxLength(160) agencyName?: string;
   @IsString() @IsOptional() @MaxLength(200) businessAddress?: string;
+  @IsString() @IsOptional() @MaxLength(60) licenseNumber?: string;
   @IsInt() @Min(0) @IsOptional() yearsExperience?: number;
   @IsArray() @IsString({ each: true }) @IsOptional() specialty?: string[];
   @IsUrl() @IsOptional() website?: string;
