@@ -6,6 +6,7 @@ import {
   Query,
   Res,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import type { Response } from 'express';
 import { B2Service } from '../storage/b2.service';
 import { WatermarkService } from './watermark.service';
@@ -32,6 +33,10 @@ export class MediaController {
     private readonly mediaUrl: MediaUrlService,
   ) {}
 
+  // One listings page shows dozens of photos, and phones on a mobile network
+  // share an address, so the 30/min default left photos blank for ordinary
+  // visitors. Still capped, because each request decodes and re-renders a photo.
+  @Throttle({ default: { ttl: 60000, limit: 300 } })
   @Get('img')
   async image(
     @Query('key') key: string,
