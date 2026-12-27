@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  NotFoundException,
   Param,
   Patch,
   Post,
@@ -29,6 +30,7 @@ import {
   CurrentUserData,
 } from '../auth/decorators/current-user.decorator';
 import { Role } from '../../generated/prisma/client';
+import { ARTISAN_CORNER } from '../common/service-vendors';
 import { B2Service } from '../storage/b2.service';
 
 @Controller('vendors')
@@ -38,15 +40,33 @@ export class VendorsController {
     private readonly b2Service: B2Service,
   ) {}
 
+  /** While Artisan Corner is off, a vendor's pages answer only to that vendor. */
+  private assertOpen(vendorId: string, viewerId?: string) {
+    if (!ARTISAN_CORNER && vendorId !== viewerId) {
+      throw new NotFoundException('Vendor not found');
+    }
+  }
+
   // ─── Public directory ────────────────────────────────────────────────────
 
   @Get()
   list(@Query() query: ListVendorsDto) {
+    // An empty page rather than an error, so older apps show "none found".
+    if (!ARTISAN_CORNER) {
+      return {
+        items: [],
+        total: 0,
+        page: query.page ?? 1,
+        limit: query.limit ?? 24,
+        pages: 0,
+      };
+    }
     return this.vendorsService.list(query);
   }
 
   @Get('stats')
   getPublicStats() {
+    if (!ARTISAN_CORNER) return { total: 0, byCategory: {}, averageRating: 0 };
     return this.vendorsService.getPublicStats();
   }
 
@@ -204,23 +224,43 @@ export class VendorsController {
 
   // ─── Public profile + reviews ────────────────────────────────────────────
 
+  @UseGuards(OptionalJwtAuthGuard)
   @Get(':id')
-  getPublicProfile(@Param('id') id: string) {
+  getPublicProfile(
+    @Param('id') id: string,
+    @CurrentUser() user: CurrentUserData | undefined,
+  ) {
+    this.assertOpen(id, user?.id);
     return this.vendorsService.getPublicProfile(id);
   }
 
+  @UseGuards(OptionalJwtAuthGuard)
   @Get(':id/services')
-  listPublicServices(@Param('id') id: string) {
+  listPublicServices(
+    @Param('id') id: string,
+    @CurrentUser() user: CurrentUserData | undefined,
+  ) {
+    this.assertOpen(id, user?.id);
     return this.vendorsService.listPublicServices(id);
   }
 
+  @UseGuards(OptionalJwtAuthGuard)
   @Get(':id/availability')
-  getPublicAvailability(@Param('id') id: string) {
+  getPublicAvailability(
+    @Param('id') id: string,
+    @CurrentUser() user: CurrentUserData | undefined,
+  ) {
+    this.assertOpen(id, user?.id);
     return this.vendorsService.getPublicAvailability(id);
   }
 
+  @UseGuards(OptionalJwtAuthGuard)
   @Get(':id/reviews')
-  listReviews(@Param('id') id: string) {
+  listReviews(
+    @Param('id') id: string,
+    @CurrentUser() user: CurrentUserData | undefined,
+  ) {
+    this.assertOpen(id, user?.id);
     return this.vendorsService.listReviews(id);
   }
 
@@ -232,6 +272,7 @@ export class VendorsController {
     @Req() req: Request,
   ) {
     const user = req.user as CurrentUserData | undefined;
+    if (!ARTISAN_CORNER) throw new NotFoundException('Vendor not found');
     return this.vendorsService.createReview(id, dto, user?.id);
   }
 }

@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { FeedPostType, Prisma } from '../../generated/prisma/client';
+import { ARTISAN_CORNER, visibleUsers } from '../common/service-vendors';
 import { CreateFeedPostDto } from './dto/create-post.dto';
 import { CreateFeedCommentDto } from './dto/create-comment.dto';
 
@@ -43,7 +44,9 @@ const postInclude = {
     orderBy: { order: 'asc' as const },
     include: { _count: { select: { votes: true } } },
   },
-  _count: { select: { likes: true, comments: true } },
+  _count: {
+    select: { likes: true, comments: { where: { author: visibleUsers() } } },
+  },
 } satisfies Prisma.FeedPostInclude;
 
 type PostWithInclude = Prisma.FeedPostGetPayload<{ include: typeof postInclude }>;
@@ -66,7 +69,11 @@ export class FeedService {
     const limit = Math.min(50, Math.max(1, params.limit ?? 10));
     const { viewerId, filter, authorId, hashtag } = params;
 
-    const where: Prisma.FeedPostWhereInput = { deletedAt: null };
+    // Under AND because `where.author` is set by the following filter below.
+    const where: Prisma.FeedPostWhereInput = {
+      deletedAt: null,
+      AND: [{ author: visibleUsers(viewerId) }],
+    };
     // Explore ranks by engagement (likes, then comments) instead of recency.
     let orderBy:
       | Prisma.FeedPostOrderByWithRelationInput
@@ -195,7 +202,7 @@ export class FeedService {
   // ── reactions ──────────────────────────────────────────────────────────
 
   async toggleLike(userId: string, postId: string) {
-    await this.assertPostExists(postId);
+    await this.assertPostExists(postId, userId);
     const existing = await this.prisma.feedLike.findUnique({
       where: { postId_userId: { postId, userId } },
     });
@@ -209,7 +216,7 @@ export class FeedService {
   }
 
   async toggleSave(userId: string, postId: string) {
-    await this.assertPostExists(postId);
+    await this.assertPostExists(postId, userId);
     const existing = await this.prisma.feedSave.findUnique({
       where: { postId_userId: { postId, userId } },
     });
@@ -259,14 +266,16 @@ export class FeedService {
 
   // ── comments ───────────────────────────────────────────────────────────
 
-  async listComments(postId: string) {
-    await this.assertPostExists(postId);
+  async listComments(postId: string, viewerId?: string) {
+    await this.assertPostExists(postId, viewerId);
+    const author = visibleUsers(viewerId);
     const comments = await this.prisma.feedComment.findMany({
-      where: { postId, parentId: null },
+      where: { postId, parentId: null, author },
       orderBy: { createdAt: 'asc' },
       include: {
         author: { select: authorSelect },
         replies: {
+          where: { author },
           orderBy: { createdAt: 'asc' },
           include: { author: { select: authorSelect } },
         },
@@ -283,7 +292,7 @@ export class FeedService {
     postId: string,
     dto: CreateFeedCommentDto,
   ) {
-    await this.assertPostExists(postId);
+    await this.assertPostExists(postId, authorId);
     if (dto.parentId) {
       const parent = await this.prisma.feedComment.findFirst({
         where: { id: dto.parentId, postId },
@@ -331,7 +340,7 @@ export class FeedService {
   }
 
   async reportPost(userId: string, postId: string, reason?: string) {
-    await this.assertPostExists(postId);
+    await this.assertPostExists(postId, userId);
     await this.prisma.feedReport.upsert({
       where: { postId_reporterId: { postId, reporterId: userId } },
       create: { postId, reporterId: userId, reason: reason?.slice(0, 500) },
@@ -344,7 +353,7 @@ export class FeedService {
 
   async getUserProfile(userId: string, viewerId?: string) {
     const user = await this.prisma.user.findFirst({
-      where: { id: userId, deletedAt: null },
+      where: { id: userId, deletedAt: null, ...visibleUsers(viewerId) },
       select: {
         id: true,
         name: true,
@@ -416,13 +425,17 @@ export class FeedService {
       website: user.agentProfile?.website ?? null,
       businessAddress: user.agentProfile?.businessAddress || null,
       specialty: user.agentProfile?.specialty ?? [],
-      serviceCategory: user.vendorProfile?.serviceCategory ?? null,
-      serviceArea: user.vendorProfile?.serviceArea ?? null,
+      serviceCategory: ARTISAN_CORNER
+        ? (user.vendorProfile?.serviceCategory ?? null)
+        : null,
+      serviceArea: ARTISAN_CORNER
+        ? (user.vendorProfile?.serviceArea ?? null)
+        : null,
       rating:
         user.agentProfile?.rating ?? user.vendorProfile?.rating ?? null,
       listingsCount: user.agentProfile?.listingsCount ?? null,
       soldRentedCount: user.agentProfile?.soldRentedCount ?? null,
-      jobsCount: user.vendorProfile?.jobsCount ?? null,
+      jobsCount: ARTISAN_CORNER ? (user.vendorProfile?.jobsCount ?? null) : null,
       counts: {
         posts: user._count.feedPosts,
         followers: user._count.followers,
@@ -443,11 +456,15 @@ export class FeedService {
     const [roleCounts, recentPosts, savedCount] = await Promise.all([
       this.prisma.user.groupBy({
         by: ['role'],
-        where: { deletedAt: null, isActive: true },
+        where: { deletedAt: null, isActive: true, ...visibleUsers() },
         _count: { _all: true },
       }),
       this.prisma.feedPost.findMany({
-        where: { deletedAt: null, createdAt: { gte: since } },
+        where: {
+          deletedAt: null,
+          createdAt: { gte: since },
+          author: visibleUsers(),
+        },
         select: { body: true },
         orderBy: { createdAt: 'desc' },
         take: 500,
@@ -484,6 +501,7 @@ export class FeedService {
     const suggestionWhere = {
       deletedAt: null,
       isActive: true,
+      ...visibleUsers(),
       ...(viewerId
         ? {
             id: { not: viewerId },
@@ -542,9 +560,9 @@ export class FeedService {
 
   // ── helpers ────────────────────────────────────────────────────────────
 
-  private async assertPostExists(postId: string) {
+  private async assertPostExists(postId: string, viewerId?: string) {
     const post = await this.prisma.feedPost.findFirst({
-      where: { id: postId, deletedAt: null },
+      where: { id: postId, deletedAt: null, author: visibleUsers(viewerId) },
       select: { id: true },
     });
     if (!post) throw new NotFoundException('Post not found');
@@ -569,7 +587,9 @@ export class FeedService {
         u.agentProfile?.verified || u.vendorProfile?.verified,
       ),
       agency: u.agentProfile?.agencyName || null,
-      serviceCategory: u.vendorProfile?.serviceCategory ?? null,
+      serviceCategory: ARTISAN_CORNER
+        ? (u.vendorProfile?.serviceCategory ?? null)
+        : null,
     };
   }
 

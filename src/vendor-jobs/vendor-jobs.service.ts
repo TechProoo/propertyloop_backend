@@ -17,6 +17,7 @@ import {
   Prisma,
   Role,
 } from '../../generated/prisma/client';
+import { ARTISAN_CORNER } from '../common/service-vendors';
 import { CreateBookingDto } from './dto/create-booking.dto';
 import { ListJobsDto } from './dto/list-jobs.dto';
 import { CompleteJobDto } from './dto/complete-job.dto';
@@ -44,6 +45,12 @@ export class VendorJobsService {
   // ─── Booking creation (buyer → vendor) ───────────────────────────────────
 
   async createBooking(dto: CreateBookingDto, buyerUserId?: string) {
+    // Jobs already booked carry on; only new ones are refused.
+    if (!ARTISAN_CORNER) {
+      throw new BadRequestException(
+        'Booking service providers is not available right now',
+      );
+    }
     // A vendor can't book their own service — it would let them inflate their
     // own job stats and run money through their own escrow.
     if (buyerUserId && buyerUserId === dto.vendorId) {

@@ -75,8 +75,11 @@ export class FeedController {
 
   @UseGuards(OptionalJwtAuthGuard)
   @Get(':id/comments')
-  comments(@Param('id') id: string) {
-    return this.service.listComments(id);
+  comments(
+    @CurrentUser() user: CurrentUserData | undefined,
+    @Param('id') id: string,
+  ) {
+    return this.service.listComments(id, user?.id);
   }
 
   // Authenticated

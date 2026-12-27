@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { BookmarkType } from '../../generated/prisma/client';
+import { ARTISAN_CORNER } from '../common/service-vendors';
 
 @Injectable()
 export class BookmarksService {
@@ -8,12 +9,16 @@ export class BookmarksService {
 
   async listAll(userId: string) {
     return this.prisma.bookmark.findMany({
-      where: { userId },
+      where: {
+        userId,
+        ...(ARTISAN_CORNER ? {} : { type: { not: BookmarkType.SERVICE } }),
+      },
       orderBy: { createdAt: 'desc' },
     });
   }
 
   async listByType(userId: string, type: BookmarkType) {
+    if (type === BookmarkType.SERVICE && !ARTISAN_CORNER) return [];
     const bookmarks = await this.prisma.bookmark.findMany({
       where: { userId, type },
       orderBy: { createdAt: 'desc' },
@@ -34,6 +39,10 @@ export class BookmarksService {
     if (existing) {
       await this.prisma.bookmark.delete({ where: { id: existing.id } });
       return { bookmarked: false, id: existing.id };
+    }
+
+    if (type === BookmarkType.SERVICE && !ARTISAN_CORNER) {
+      throw new NotFoundException('Vendor not found');
     }
 
     const data: any = { userId, type };
