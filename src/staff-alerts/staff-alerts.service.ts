@@ -587,16 +587,18 @@ export class StaffAlertsService {
   houseStockEnquiry(
     listingId: string,
     propertyTitle: string,
-    kind: 'VIEWING' | 'OFFER' | 'MESSAGE',
+    kind: 'VIEWING' | 'STAY' | 'OFFER' | 'MESSAGE',
     who: string,
     ownerStaffId: string | null,
   ) {
     const what =
       kind === 'VIEWING'
         ? 'wants to view'
-        : kind === 'OFFER'
-          ? 'made an offer on'
-          : 'is asking about';
+        : kind === 'STAY'
+          ? 'wants to stay at'
+          : kind === 'OFFER'
+            ? 'made an offer on'
+            : 'is asking about';
     const alert = {
       title: 'Enquiry on PropertyLoop stock',
       body: `${who} ${what} ${propertyTitle}`,

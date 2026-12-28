@@ -36,24 +36,59 @@ export class ShortletBookingsController {
     @Query('page') page?: number,
     @Query('limit') limit?: number,
   ) {
-    return this.service.listForBuyer(user.id, Number(page) || 1, Number(limit) || 24);
+    return this.service.listForBuyer(
+      user.id,
+      Number(page) || 1,
+      Number(limit) || 24,
+    );
+  }
+
+  /** Which nights are gone. Public, and says nothing about who booked them. */
+  @Get('taken/:listingId')
+  taken(@Param('listingId') listingId: string) {
+    return this.service.takenDates(listingId);
+  }
+
+  // ─── Host ────────────────────────────────────────────────────────────────
+  // Not limited to agents: PropertyLoop's own stock is filed by staff.
+
+  @UseGuards(JwtAuthGuard)
+  @Get('host')
+  listForHost(
+    @CurrentUser() user: CurrentUserData,
+    @Query('page') page?: number,
+    @Query('limit') limit?: number,
+  ) {
+    return this.service.listForHost(
+      user.id,
+      Number(page) || 1,
+      Number(limit) || 50,
+    );
   }
 
   @UseGuards(JwtAuthGuard)
+  @Post(':id/accept')
+  accept(@CurrentUser() user: CurrentUserData, @Param('id') id: string) {
+    return this.service.accept(id, user.id);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post(':id/decline')
+  decline(@CurrentUser() user: CurrentUserData, @Param('id') id: string) {
+    return this.service.decline(id, user.id);
+  }
+
+  // ─── Guest ───────────────────────────────────────────────────────────────
+
+  @UseGuards(JwtAuthGuard)
   @Get(':id')
-  getById(
-    @CurrentUser() user: CurrentUserData,
-    @Param('id') id: string,
-  ) {
+  getById(@CurrentUser() user: CurrentUserData, @Param('id') id: string) {
     return this.service.getById(id, user.id);
   }
 
   @UseGuards(JwtAuthGuard)
   @Post(':id/cancel')
-  cancel(
-    @CurrentUser() user: CurrentUserData,
-    @Param('id') id: string,
-  ) {
+  cancel(@CurrentUser() user: CurrentUserData, @Param('id') id: string) {
     return this.service.cancel(id, user.id);
   }
 }

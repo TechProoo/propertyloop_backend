@@ -28,6 +28,12 @@ export const NotificationType = {
   VIEWING_CONFIRMED: 'VIEWING_CONFIRMED',
   VIEWING_CANCELLED: 'VIEWING_CANCELLED',
 
+  // Shortlet stays. data: { bookingId, listingId }
+  STAY_REQUESTED: 'STAY_REQUESTED', // → host
+  STAY_CONFIRMED: 'STAY_CONFIRMED', // → guest
+  STAY_DECLINED: 'STAY_DECLINED', // → guest
+  STAY_CANCELLED: 'STAY_CANCELLED', // → host
+
   // Identity / KYC
   KYC_APPROVED: 'KYC_APPROVED',
   KYC_REJECTED: 'KYC_REJECTED',

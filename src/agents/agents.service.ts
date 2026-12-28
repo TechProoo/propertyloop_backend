@@ -250,6 +250,7 @@ export class AgentsService {
       totalViewings,
       upcomingViewings,
       totalViewsAgg,
+      waitingStays,
     ] = await Promise.all([
       this.prisma.listing.count({ where: { agentId: userId } }),
       this.prisma.listing.count({
@@ -274,6 +275,13 @@ export class AgentsService {
       this.prisma.listing.aggregate({
         where: { agentId: userId },
         _sum: { viewsCount: true },
+      }),
+      this.prisma.shortletBooking.count({
+        where: {
+          listing: { agentId: userId },
+          status: 'PENDING',
+          checkOut: { gt: new Date() },
+        },
       }),
     ]);
 
@@ -304,6 +312,7 @@ export class AgentsService {
         total: totalViewings,
         upcoming: upcomingViewings,
       },
+      stays: { waiting: waitingStays },
     };
   }
 
