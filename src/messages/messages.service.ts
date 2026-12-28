@@ -11,6 +11,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import {
   Prisma,
   Role,
+  ListingStatus,
   ConversationParticipantRole,
 } from '../../generated/prisma/client';
 import { CreateConversationDto } from './dto/create-conversation.dto';
@@ -125,6 +126,8 @@ export class MessagesService {
       this.prisma.conversation.count({ where }),
     ]);
 
+    const homes = await this.homesFor(conversations);
+
     const items = conversations.map((c) => {
       const other = c.participants.find((p) => p.userId !== userId);
       const lastMsg = c.messages[0];
@@ -137,6 +140,8 @@ export class MessagesService {
         id: c.id,
         listingId: c.listingId,
         productId: c.productId,
+        // The home it is about, so the list can show a photo of it
+        listing: (c.listingId && homes.get(c.listingId)) || null,
         // The other person's info — admins are shown as PropertyLoop
         name: otherIsAdmin ? PROPERTYLOOP_NAME : other?.user.name || 'Unknown',
         avatar: otherIsAdmin
@@ -157,6 +162,32 @@ export class MessagesService {
     });
 
     return { items, total, page, limit, pages: Math.ceil(total / limit) };
+  }
+
+  /** Homes these chats are about. Ones never put on show are left out. */
+  private async homesFor(conversations: { listingId: string | null }[]) {
+    const ids = [
+      ...new Set(
+        conversations.flatMap((c) => (c.listingId ? c.listingId : [])),
+      ),
+    ];
+    const homes = ids.length
+      ? await this.prisma.listing.findMany({
+          where: {
+            id: { in: ids },
+            status: {
+              in: [
+                ListingStatus.ACTIVE,
+                ListingStatus.PAUSED,
+                ListingStatus.SOLD,
+                ListingStatus.RENTED,
+              ],
+            },
+          },
+          select: { id: true, title: true, coverImage: true },
+        })
+      : [];
+    return new Map(homes.map((h) => [h.id, h]));
   }
 
   // ─── Get messages for a conversation ─────────────────────────────────────
@@ -364,6 +395,18 @@ export class MessagesService {
         include: { conversation: true },
       });
       if (existing) {
+        // Two people share one chat, so it follows the home they last opened
+        // it from.
+        if (
+          dto.listingId &&
+          dto.listingId !== existing.conversation.listingId &&
+          !existing.conversation.isInternal
+        ) {
+          await this.prisma.conversation.update({
+            where: { id: existing.conversationId },
+            data: { listingId: dto.listingId },
+          });
+        }
         // Send the first message if provided
         if (dto.text) {
           await this.sendMessage(userId, existing.conversationId, {
