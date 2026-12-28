@@ -9,6 +9,7 @@ import {
 import { randomUUID } from 'node:crypto';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
+import { UNANSWERED } from '../rental-applications/application-status';
 import { assertNotObjectionable } from '../common/content-filter';
 import {
   ListingStatus,
@@ -251,6 +252,7 @@ export class AgentsService {
       upcomingViewings,
       totalViewsAgg,
       waitingStays,
+      waitingApplications,
     ] = await Promise.all([
       this.prisma.listing.count({ where: { agentId: userId } }),
       this.prisma.listing.count({
@@ -283,6 +285,9 @@ export class AgentsService {
           checkOut: { gt: new Date() },
         },
       }),
+      this.prisma.rentalApplication.count({
+        where: { listing: { agentId: userId }, ...UNANSWERED },
+      }),
     ]);
 
     const conversionRate =
@@ -313,6 +318,7 @@ export class AgentsService {
         upcoming: upcomingViewings,
       },
       stays: { waiting: waitingStays },
+      rentalApplications: { waiting: waitingApplications },
     };
   }
 

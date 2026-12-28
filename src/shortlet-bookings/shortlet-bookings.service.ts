@@ -3,7 +3,6 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
-  Logger,
   NotFoundException,
   Optional,
 } from '@nestjs/common';
@@ -20,6 +19,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { NotificationType } from '../notifications/notification-types';
 import { HouseEnquiryService } from '../stock-alerts/house-enquiry.service';
 import { MailService } from '../mail/mail.service';
+import { sendPlainEmail } from '../mail/plain-email';
 import { nightsBetween, stayDay, stayLabel } from './stay-dates';
 
 const MAX_NIGHTS = 90;
@@ -43,15 +43,6 @@ const LISTING_CARD = {
   },
 } as const;
 
-const escapeHtml = (text: string) =>
-  text.replace(
-    /[&<>"']/g,
-    (c) =>
-      ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[
-        c
-      ]!,
-  );
-
 /**
  * Stays that share at least one night. Leaving on the 5th frees the 5th.
  * The hour covers older rows, saved at Lagos midnight (23:00 UTC the day before).
@@ -68,8 +59,6 @@ const overlapping = (stay: { checkIn: Date; checkOut: Date }) => ({
  */
 @Injectable()
 export class ShortletBookingsService {
-  private readonly logger = new Logger(ShortletBookingsService.name);
-
   constructor(
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
@@ -147,9 +136,8 @@ export class ShortletBookingsService {
 
     // listing.priceNaira is BigInt; coerce to Number before multiplying
     // by `nights` (a plain JS Number). Naira values fit safely.
-    const subtotal = Number(listing.priceNaira) * nights;
-    const serviceFee = Math.round(subtotal * 0.1);
-    const total = subtotal + serviceFee;
+    // PropertyLoop takes no payment for a stay, so it adds no fee of its own.
+    const total = Number(listing.priceNaira) * nights;
     if (total > MAX_TOTAL) {
       throw new BadRequestException(
         'This stay is too large to request here. Message the host instead',
@@ -167,8 +155,8 @@ export class ShortletBookingsService {
         checkIn,
         checkOut,
         nights,
-        subtotal,
-        serviceFee,
+        subtotal: total,
+        serviceFee: 0,
         total,
         escrowStatus: EscrowStatus.NONE,
         status: ShortletBookingStatus.PENDING,
@@ -195,13 +183,18 @@ export class ShortletBookingsService {
       message: `${when}, ${people}`,
       buyerUserId,
     });
-    this.email(listing.agent?.email, `Booking request: ${when}`, [
-      `${guestName} would like to stay at ${listing.title}.`,
-      `${when} (${length}, ${people})`,
-      `Phone: ${guestPhone}`,
-      `Total: ₦${total.toLocaleString('en-NG')} including the service fee`,
-      'Accept or decline it under Viewings in your PropertyLoop dashboard. The dates stay open to other guests until you accept.',
-    ]);
+    sendPlainEmail(
+      this.mail,
+      listing.agent?.email,
+      `Booking request: ${when}`,
+      [
+        `${guestName} would like to stay at ${listing.title}.`,
+        `${when} (${length}, ${people})`,
+        `Phone: ${guestPhone}`,
+        `Total: ₦${total.toLocaleString('en-NG')}`,
+        'Accept or decline it under Viewings in your PropertyLoop dashboard. The dates stay open to other guests until you accept.',
+      ],
+    );
 
     return booking;
   }
@@ -431,32 +424,11 @@ export class ShortletBookingsService {
         data: { bookingId: booking.id, listingId: booking.listingId },
       });
     }
-    this.email(booking.guestEmail, heading, [
+    sendPlainEmail(this.mail, booking.guestEmail, heading, [
       `${body}.`,
       accepted
         ? 'Payment and arrival are arranged directly with the host. PropertyLoop has not taken any money for this stay.'
         : 'You have not been charged. Other dates may still be free.',
     ]);
-  }
-
-  /** Best effort: the booking is already saved. */
-  private email(
-    to: string | null | undefined,
-    subject: string,
-    lines: string[],
-  ) {
-    if (!to) return;
-    void Promise.resolve()
-      .then(() =>
-        this.mail.sendEmail({
-          to,
-          subject,
-          text: lines.join('\n\n'),
-          html: lines.map((l) => `<p>${escapeHtml(l)}</p>`).join(''),
-        }),
-      )
-      .catch((err: unknown) =>
-        this.logger.warn(`Stay email not sent: ${(err as Error).message}`),
-      );
   }
 }

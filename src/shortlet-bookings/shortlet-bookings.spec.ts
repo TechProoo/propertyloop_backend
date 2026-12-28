@@ -164,7 +164,8 @@ describe('Shortlet bookings', () => {
       escrowStatus: 'NONE',
       nights: 3,
       subtotal: 300000,
-      total: 330000,
+      serviceFee: 0,
+      total: 300000,
     });
     expect(res.body.escrowId).toBeUndefined();
     expect(notify).toHaveBeenCalledWith(

@@ -34,6 +34,12 @@ export const NotificationType = {
   STAY_DECLINED: 'STAY_DECLINED', // → guest
   STAY_CANCELLED: 'STAY_CANCELLED', // → host
 
+  // Rental applications. data: { applicationId, listingId }
+  RENTAL_APPLIED: 'RENTAL_APPLIED', // → agent
+  RENTAL_ACCEPTED: 'RENTAL_ACCEPTED', // → applicant
+  RENTAL_DECLINED: 'RENTAL_DECLINED', // → applicant
+  RENTAL_WITHDRAWN: 'RENTAL_WITHDRAWN', // → agent
+
   // Identity / KYC
   KYC_APPROVED: 'KYC_APPROVED',
   KYC_REJECTED: 'KYC_REJECTED',

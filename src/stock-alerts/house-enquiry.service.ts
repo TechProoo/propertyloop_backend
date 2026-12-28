@@ -16,7 +16,12 @@ import { StaffAlertsService } from '../staff-alerts/staff-alerts.service';
  * those enquiries belong to the agent.
  */
 
-export type EnquiryKind = 'VIEWING' | 'STAY' | 'OFFER' | 'MESSAGE';
+export type EnquiryKind =
+  | 'VIEWING'
+  | 'STAY'
+  | 'APPLICATION'
+  | 'OFFER'
+  | 'MESSAGE';
 
 export interface HouseEnquiry {
   listingId: string;
@@ -64,9 +69,11 @@ export class HouseEnquiryService {
         ? 'Viewing requested'
         : enquiry.kind === 'STAY'
           ? 'Shortlet stay requested'
-          : enquiry.kind === 'OFFER'
-            ? `Offer${enquiry.amountNaira ? ` of ${naira(enquiry.amountNaira)}` : ''}`
-            : 'Message sent from the website';
+          : enquiry.kind === 'APPLICATION'
+            ? 'Applied to rent'
+            : enquiry.kind === 'OFFER'
+              ? `Offer${enquiry.amountNaira ? ` of ${naira(enquiry.amountNaira)}` : ''}`
+              : 'Message sent from the website';
     return [`${stamp} — ${what}`, enquiry.message?.trim()]
       .filter(Boolean)
       .join(': ');
