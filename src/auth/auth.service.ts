@@ -12,7 +12,12 @@ import * as crypto from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { MailService } from '../mail/mail.service';
 import { Role, SubscriptionTier } from '../../generated/prisma/client';
-import { agentAccessUntil } from '../agents/agent-subscription';
+import {
+  AGENT_MONTHLY_AMOUNT_KOBO,
+  agentAccessUntil,
+  agentSubscriptionSelect,
+} from '../agents/agent-subscription';
+import { escapeHtml } from '../mail/plain-email';
 import { PUBLIC_SIGNUP_ROLES, SignupDto } from './dto/signup.dto';
 import { LoginDto } from './dto/login.dto';
 import {
@@ -722,10 +727,16 @@ export class AuthService {
       throw new BadRequestException('Invalid or expired verification link');
     }
 
-    await this.prisma.$transaction([
+    const [user] = await this.prisma.$transaction([
       this.prisma.user.update({
         where: { id: token.userId },
         data: { emailVerifiedAt: new Date() },
+        select: {
+          email: true,
+          name: true,
+          role: true,
+          agentProfile: { select: agentSubscriptionSelect },
+        },
       }),
       this.prisma.emailVerificationToken.update({
         where: { id: token.id },
@@ -733,7 +744,35 @@ export class AuthService {
       }),
     ]);
 
+    // The iPhone app may not say where or how to pay, so this email is how an
+    // agent who signed up there finds the page.
+    const accessUntil = agentAccessUntil(user.agentProfile);
+    if (user.role === Role.AGENT && !(accessUntil && accessUntil > new Date()))
+      this.sendAgentAccessEmail(user.email, user.name);
+
     return { success: true };
+  }
+
+  private sendAgentAccessEmail(email: string, name: string) {
+    const frontendUrl =
+      this.configService.get<string>('FRONTEND_URL') || 'http://localhost:5173';
+    const link = `${frontendUrl}/agent-access`;
+    const amount = (AGENT_MONTHLY_AMOUNT_KOBO / 100).toLocaleString('en-NG');
+    const body = `Your email is confirmed. The last step is the agent plan: ₦${amount} a month, which you can turn off any time. Once you have paid, your dashboard opens on the website and in the app.`;
+
+    this.mailService
+      .sendEmail({
+        to: email,
+        subject: 'Finish setting up your agent account',
+        text: `Hi ${name},\n\n${body}\n\nSee how it works and finish here: ${link}`,
+        html: this.buildButtonEmailHtml({
+          title: `One step left, ${escapeHtml(name)}`,
+          body,
+          button: 'Finish setting up',
+          link,
+        }),
+      })
+      .catch((err) => console.error('Agent access email failed:', err));
   }
 
   // ─────────────────────────────────────────────────────────────────────────
@@ -975,6 +1014,25 @@ export class AuthService {
   }
 
   private buildVerifyEmailHtml(name: string, link: string): string {
+    return this.buildButtonEmailHtml({
+      title: `Welcome to PropertyLoop, ${escapeHtml(name)}!`,
+      body: 'Please confirm your email address to activate your account. This link expires in 24 hours.',
+      button: 'Verify Email',
+      link,
+    });
+  }
+
+  private buildButtonEmailHtml({
+    title,
+    body,
+    button,
+    link,
+  }: {
+    title: string;
+    body: string;
+    button: string;
+    link: string;
+  }): string {
     return `
       <!DOCTYPE html>
       <html>
@@ -985,13 +1043,13 @@ export class AuthService {
             </div>
             <div style="height:3px; background:#2f9e61;"></div>
             <div style="padding:40px;">
-              <h1 style="font-size:20px; color:#111827; margin:0 0 16px;">Welcome to PropertyLoop, ${name}!</h1>
+              <h1 style="font-size:20px; color:#111827; margin:0 0 16px;">${title}</h1>
               <p style="font-size:15px; color:#4b5563; line-height:1.7; margin:0 0 24px;">
-                Please confirm your email address to activate your account. This link expires in 24 hours.
+                ${body}
               </p>
               <div style="text-align:center; margin:0 0 24px;">
                 <a href="${link}" style="display:inline-block; background:#2f9e61; color:#ffffff; padding:14px 32px; border-radius:999px; text-decoration:none; font-weight:600; font-size:14px;">
-                  Verify Email
+                  ${button}
                 </a>
               </div>
               <p style="font-size:13px; color:#9ca3af; line-height:1.6; margin:0;">

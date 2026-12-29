@@ -3,7 +3,7 @@ import { MailService } from './mail.service';
 
 const logger = new Logger('PlainEmail');
 
-const escapeHtml = (text: string) =>
+export const escapeHtml = (text: string) =>
   text.replace(
     /[&<>"']/g,
     (c) =>
