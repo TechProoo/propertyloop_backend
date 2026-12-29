@@ -20,6 +20,10 @@ export class CreateMarketplaceOrderItemDto {
   // Selected variant, e.g. { "Colour": "Olive" }. Free-form but capped by the
   // controller's global validation pipe (whitelist strips unknown top-level keys).
   @IsObject() @IsOptional() options?: Record<string, string>;
+
+  // The code from the agent link that brought the buyer to this store. An
+  // unknown code is ignored, so a mistyped link can never block a purchase.
+  @IsString() @IsOptional() @MaxLength(40) referralCode?: string;
 }
 
 export class CreateMarketplaceOrderDto {

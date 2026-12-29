@@ -51,6 +51,7 @@ export class MarketplaceOrdersService {
       );
       if (item.options) optionsById.set(item.productId, item.options);
     }
+    const agentByProduct = await this.agentsBehind(dto, user?.id);
 
     const productIds = [...quantities.keys()];
     const products = await this.prisma.marketplaceProduct.findMany({
@@ -114,6 +115,7 @@ export class MarketplaceOrdersService {
         // Which subaccount this line's share will settle to, if any. payoutStatus
         // is resolved from this when the order is confirmed paid.
         paystackSubaccount: subaccount,
+        referredByUserId: agentByProduct.get(p.id) ?? null,
       };
     });
 
@@ -273,7 +275,12 @@ export class MarketplaceOrdersService {
         skip,
         take: limit,
         // Only this vendor's lines — one buyer order can span several stores.
-        include: { items: { where: { vendorUserId } } },
+        include: {
+          items: {
+            where: { vendorUserId },
+            include: { referredBy: { select: { name: true } } },
+          },
+        },
       }),
       this.prisma.marketplaceOrder.count({ where }),
     ]);
@@ -313,7 +320,73 @@ export class MarketplaceOrdersService {
     };
   }
 
+  // ─── Agent referrals ──────────────────────────────────────────────────────
+
+  /** Paid sales that came through this agent's store links, one row per store. */
+  async referredByAgent(agentUserId: string) {
+    const rows = await this.prisma.marketplaceOrderItem.findMany({
+      where: {
+        referredByUserId: agentUserId,
+        order: { status: { in: ['PAID', 'FULFILLED'] } },
+      },
+      select: {
+        orderId: true,
+        quantity: true,
+        unitPrice: true,
+        store: { select: { slug: true, name: true } },
+      },
+    });
+    const byStore = new Map<
+      string,
+      { name: string; orders: Set<string>; salesNaira: number }
+    >();
+    for (const r of rows) {
+      const s = byStore.get(r.store.slug) ?? {
+        name: r.store.name,
+        orders: new Set<string>(),
+        salesNaira: 0,
+      };
+      s.orders.add(r.orderId);
+      s.salesNaira += r.unitPrice * r.quantity;
+      byStore.set(r.store.slug, s);
+    }
+    return [...byStore].map(([storeSlug, s]) => ({
+      storeSlug,
+      storeName: s.name,
+      orders: s.orders.size,
+      salesNaira: s.salesNaira,
+    }));
+  }
+
   // ─── Helpers ──────────────────────────────────────────────────────────────
+
+  /**
+   * productId → the agent whose link led to it. Only live agent accounts
+   * count, and never the buyer's own code.
+   */
+  private async agentsBehind(dto: CreateMarketplaceOrderDto, buyerId?: string) {
+    const codeByProduct = new Map<string, string>();
+    for (const item of dto.items) {
+      const code = item.referralCode?.trim().toUpperCase();
+      if (code) codeByProduct.set(item.productId, code);
+    }
+    const result = new Map<string, string>();
+    if (!codeByProduct.size) return result;
+
+    const agents = await this.prisma.user.findMany({
+      where: {
+        referralCode: { in: [...new Set(codeByProduct.values())] },
+        role: 'AGENT',
+        deletedAt: null,
+      },
+      select: { id: true, referralCode: true },
+    });
+    for (const [productId, code] of codeByProduct) {
+      const agent = agents.find((a) => a.referralCode === code);
+      if (agent && agent.id !== buyerId) result.set(productId, agent.id);
+    }
+    return result;
+  }
 
   private makeOrderNumber(): string {
     const stamp = Date.now().toString().slice(-8);
@@ -351,6 +424,8 @@ export class MarketplaceOrdersService {
             quantity: it.quantity,
             options: it.options ?? undefined,
             lineTotal: it.unitPrice * it.quantity,
+            // Loaded for the vendor's own order list only.
+            recommendedBy: it.referredBy?.name ?? undefined,
           }))
         : [],
     };

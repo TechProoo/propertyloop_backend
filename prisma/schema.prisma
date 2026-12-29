@@ -348,6 +348,7 @@ model User {
   orders                     Order[]
   ownedStores                MarketplaceStore[]        @relation("OwnedStores")
   marketplaceOrders          MarketplaceOrder[]        @relation("MarketplaceOrders")
+  marketplaceReferredItems   MarketplaceOrderItem[]    @relation("MarketplaceReferredItems")
   marketplaceDisputesRaised  MarketplaceDispute[]      @relation("MarketplaceDisputesRaised")
   sentMessages               Message[]
   conversationsAsParticipant ConversationParticipant[]
@@ -1220,11 +1221,17 @@ model MarketplaceOrderItem {
   payoutStatus         MarketplacePayoutStatus @default(OWED)
   paystackSubaccount   String? // the subaccount the split targeted, if any
 
+  // The agent whose store link brought the buyer here, if any. Counted for the
+  // agent and shown to the vendor; it does not change who is paid what.
+  referredByUserId String?
+  referredBy       User?   @relation("MarketplaceReferredItems", fields: [referredByUserId], references: [id], onDelete: SetNull)
+
   createdAt DateTime @default(now())
 
   @@index([orderId])
   @@index([storeId])
   @@index([vendorUserId])
+  @@index([referredByUserId])
 }
 
 /// A buyer-raised dispute on a paid marketplace order. An admin with

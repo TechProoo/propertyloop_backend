@@ -13,6 +13,9 @@ import { MarketplaceDisputesService } from './disputes.service';
 import { CreateMarketplaceOrderDto } from './dto/create-order.dto';
 import { RaiseDisputeDto } from './dto/dispute.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../auth/guards/roles.guard';
+import { Roles } from '../auth/decorators/roles.decorator';
+import { Role } from '../../generated/prisma/client';
 import { OptionalJwtAuthGuard } from '../auth/guards/optional-jwt-auth.guard';
 import {
   CurrentUser,
@@ -60,6 +63,14 @@ export class MarketplaceOrdersController {
       Number(page) || 1,
       Number(limit) || 24,
     );
+  }
+
+  // Sales an agent brought in through their own store links.
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.AGENT)
+  @Get('referred')
+  referred(@CurrentUser() user: CurrentUserData) {
+    return this.service.referredByAgent(user.id);
   }
 
   // A buyer opens a dispute on their paid order. Optional auth so a guest can

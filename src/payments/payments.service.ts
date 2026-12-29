@@ -930,6 +930,13 @@ export class PaymentsService {
     createdAt: Date;
     updatedAt: Date;
   }> {
+    if (!/^[0-9]{10}$/.test(dto.accountNumber ?? '')) {
+      throw new BadRequestException('Enter a valid 10-digit account number.');
+    }
+    if (!dto.bankCode || !dto.bankName || !dto.accountName?.trim()) {
+      throw new BadRequestException('Pick a bank and confirm the account name.');
+    }
+
     // Best-effort: payouts are settled manually by an admin, so a Paystack
     // recipient code is only useful for a future automated flow. Never block
     // saving the payout account (which the admin needs to transfer to) just
@@ -973,6 +980,18 @@ export class PaymentsService {
     }
 
     try {
+      // Paystack's codes belong to one bank account. If the vendor moved to a
+      // different one and Paystack refused it, the old codes must go: keeping
+      // them would carry on paying the account they just replaced.
+      const current = await this.prisma.vendorBankAccount.findUnique({
+        where: { vendorUserId },
+        select: { accountNumber: true, bankCode: true },
+      });
+      const moved =
+        !current ||
+        current.accountNumber !== dto.accountNumber ||
+        current.bankCode !== dto.bankCode;
+
       const bankAccount = await this.prisma.vendorBankAccount.upsert({
         where: { vendorUserId },
         create: {
@@ -989,8 +1008,12 @@ export class PaymentsService {
           accountNumber: dto.accountNumber,
           bankCode: dto.bankCode,
           bankName: dto.bankName,
-          ...(recipientCode && { paystackRecipientCode: recipientCode }),
-          ...(subaccountCode && { paystackSubaccountCode: subaccountCode }),
+          ...((recipientCode || moved) && {
+            paystackRecipientCode: recipientCode,
+          }),
+          ...((subaccountCode || moved) && {
+            paystackSubaccountCode: subaccountCode,
+          }),
         },
       });
 
