@@ -56,18 +56,20 @@ export class AgentSignupDataDto {
   businessAddress?: string;
 }
 
+// Everything here is optional: marketplace sellers describe their store after
+// signing up. The website and older app versions still send it.
 export class VendorSignupDataDto {
   @IsString()
-  @IsNotEmpty()
-  serviceCategory: string;
+  @IsOptional()
+  serviceCategory?: string;
 
   @IsString()
-  @IsNotEmpty()
-  yearsExperience: string;
+  @IsOptional()
+  yearsExperience?: string;
 
   @IsString()
-  @IsNotEmpty()
-  serviceArea: string;
+  @IsOptional()
+  serviceArea?: string;
 }
 
 export class SignupDto {

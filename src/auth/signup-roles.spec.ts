@@ -98,4 +98,30 @@ describe('POST /auth/signup roles', () => {
       businessAddress: 'Lekki',
     });
   });
+
+  it.each([{}, { vendor: {} }])(
+    'lets a marketplace seller sign up without trade details (%j)',
+    async (extra) => {
+      expect((await signup({ role: 'VENDOR', ...extra })).status).toBe(201);
+      expect(created.vendorProfile.create).toEqual({
+        serviceCategory: '',
+        yearsExperience: '',
+        serviceArea: '',
+      });
+    },
+  );
+
+  it('keeps the details the website still sends for a seller', async () => {
+    const vendor = {
+      serviceCategory: ' Furniture & Interiors ',
+      yearsExperience: '3',
+      serviceArea: 'Lagos',
+    };
+    await signup({ role: 'VENDOR', vendor });
+    expect(created.vendorProfile.create).toEqual({
+      serviceCategory: 'Furniture & Interiors',
+      yearsExperience: '3',
+      serviceArea: 'Lagos',
+    });
+  });
 });

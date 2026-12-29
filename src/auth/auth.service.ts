@@ -97,11 +97,6 @@ export class AuthService {
       throw new ConflictException('An account with this email already exists');
     }
 
-    // Role-specific validation
-    if (dto.role === Role.VENDOR && !dto.vendor) {
-      throw new BadRequestException('Vendor profile data is required');
-    }
-
     // License/RC number is optional. Only enforce uniqueness when the agent
     // actually provided one (blank stays NULL and never collides).
     const licenseNumber = dto.agent?.licenseNumber?.trim() || null;
@@ -171,9 +166,10 @@ export class AuthService {
         ...(dto.role === Role.VENDOR && {
           vendorProfile: {
             create: {
-              serviceCategory: dto.vendor!.serviceCategory,
-              yearsExperience: dto.vendor!.yearsExperience,
-              serviceArea: dto.vendor!.serviceArea,
+              // Blank for marketplace sellers: their store says what they sell.
+              serviceCategory: dto.vendor?.serviceCategory?.trim() ?? '',
+              yearsExperience: dto.vendor?.yearsExperience?.trim() ?? '',
+              serviceArea: dto.vendor?.serviceArea?.trim() ?? '',
             },
           },
         }),
