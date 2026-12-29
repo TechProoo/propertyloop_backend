@@ -1204,22 +1204,25 @@ model MarketplaceOrderItem {
   name         String
   image        String
   storeName    String
-  category     String  @default("") // product category at order time — drives the commission rate
+  category     String @default("") // product category at order time — drives the commission rate
   vendorUserId String // store owner at order time — who the payout is owed to
   unitPrice    Int
   quantity     Int
   options      Json? // selected variant, e.g. { "Colour": "Olive" }
 
   // Commission split, fixed at order creation (deterministic from price × qty × pct).
-  commissionPct   Int
-  commissionNaira Int
-  vendorNetNaira  Int
+  commissionPct      Int
+  commissionNaira    Int
+  // This store's share of the order's delivery fee, on its first line only.
+  // Already counted in vendorNetNaira, which is all the vendor is due.
+  deliveryShareNaira Int @default(0)
+  vendorNetNaira     Int
 
   // How this line's net reached the vendor. Set when the order is paid: PAID_OUT
   // when it was split to their subaccount, OWED when it fell back to the manual
   // queue. Flipped to REFUNDED if the line is later refunded.
-  payoutStatus         MarketplacePayoutStatus @default(OWED)
-  paystackSubaccount   String? // the subaccount the split targeted, if any
+  payoutStatus       MarketplacePayoutStatus @default(OWED)
+  paystackSubaccount String? // the subaccount the split targeted, if any
 
   // The agent whose store link brought the buyer here, if any. Counted for the
   // agent and shown to the vendor; it does not change who is paid what.

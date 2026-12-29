@@ -74,6 +74,29 @@ export function deliveryFeeFor(subtotalNaira: number): number {
   return subtotalNaira >= FREE_DELIVERY_THRESHOLD ? 0 : FLAT_DELIVERY_FEE;
 }
 
+/**
+ * The buyer pays one delivery fee per order and the vendors deliver, so the
+ * whole fee is theirs: split evenly between the stores in the order, with any
+ * odd naira going to the first ones.
+ */
+export function shareDeliveryFee(
+  deliveryFeeNaira: number,
+  storeIds: string[],
+): Map<string, number> {
+  const stores = [...new Set(storeIds)];
+  const each = Math.floor(deliveryFeeNaira / stores.length);
+  const extra = deliveryFeeNaira - each * stores.length;
+  return new Map(stores.map((id, i) => [id, each + (i < extra ? 1 : 0)]));
+}
+
+/**
+ * The most Paystack takes from a local charge (1.5% + ₦100, capped at ₦2,000).
+ * PropertyLoop bears it, so an order is only split when our cut covers it.
+ */
+export function paystackFeeFor(totalNaira: number): number {
+  return Math.min(Math.ceil(totalNaira * 0.015) + 100, 2_000);
+}
+
 /** Commission owed to PropertyLoop on a line total, in whole naira. */
 export function commissionFor(lineTotalNaira: number, pct: number): number {
   return Math.round(lineTotalNaira * (pct / 100));

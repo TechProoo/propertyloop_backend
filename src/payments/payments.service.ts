@@ -369,7 +369,7 @@ export class PaymentsService {
       for (const [vendorUserId, agg] of byVendor) {
         const settled = agg.paidOut
           ? `Your share of ₦${agg.net.toLocaleString('en-NG')} has been paid to your bank.`
-          : `Your share: ₦${agg.net.toLocaleString('en-NG')} — payout on the way. Add your payout bank in Settings to be paid automatically next time.`;
+          : `Your share: ₦${agg.net.toLocaleString('en-NG')} — payout on the way. If you have not added your payout bank yet, add it in Settings to be paid automatically.`;
         void this.notifications.notify({
           userId: vendorUserId,
           type: NotificationType.MARKETPLACE_ORDER_PAID,

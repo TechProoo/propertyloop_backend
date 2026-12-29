@@ -24,8 +24,19 @@ export class MarketplaceProductsService {
       active: true,
       store: { active: true },
     };
-    if (dto.category)
-      where.category = { equals: dto.category, mode: 'insensitive' };
+    if (dto.category) {
+      // Sellers file products under their own headings ("Living Room"), so the
+      // store's category counts too. The Furniture button in the app sends
+      // "Furniture"; those stores are "Furniture & Interiors".
+      const furniture = ['furniture', 'furniture & interiors'];
+      const category = {
+        in: furniture.includes(dto.category.toLowerCase())
+          ? furniture
+          : [dto.category],
+        mode: 'insensitive' as const,
+      };
+      where.AND = [{ OR: [{ category }, { store: { category } }] }];
+    }
     if (dto.storeSlug) where.store = { slug: dto.storeSlug, active: true };
     if (dto.search) {
       where.OR = [

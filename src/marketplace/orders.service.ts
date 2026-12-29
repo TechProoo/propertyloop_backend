@@ -13,8 +13,10 @@ import { CreateMarketplaceOrderDto } from './dto/create-order.dto';
 import {
   commissionFor,
   deliveryFeeFor,
+  paystackFeeFor,
   platformFeeFor,
   resolveCommissionPct,
+  shareDeliveryFee,
 } from './marketplace.constants';
 import type { CurrentUserData } from '../auth/decorators/current-user.decorator';
 
@@ -111,6 +113,8 @@ export class MarketplaceOrdersService {
         options: optionsById.get(p.id) ?? undefined,
         commissionPct,
         commissionNaira,
+        // The store's share of the delivery fee is added below.
+        deliveryShareNaira: 0,
         vendorNetNaira: lineTotal - commissionNaira,
         // Which subaccount this line's share will settle to, if any. payoutStatus
         // is resolved from this when the order is confirmed paid.
@@ -127,11 +131,32 @@ export class MarketplaceOrdersService {
     const platformFee = platformFeeFor(subtotal);
     const total = subtotal + deliveryFee + platformFee;
 
+    // Vendors deliver, so the delivery fee is theirs, free of commission. Each
+    // store's share sits on its first line and is part of that line's net.
+    const deliveryShares = shareDeliveryFee(
+      deliveryFee,
+      itemsData.map((it) => it.storeId),
+    );
+    for (const [storeId, share] of deliveryShares) {
+      const line = itemsData.find((it) => it.storeId === storeId)!;
+      line.deliveryShareNaira = share;
+      line.vendorNetNaira += share;
+    }
+
+    // On a very small order our cut can be less than Paystack's fee. Don't
+    // split those: the vendor's full share is recorded as owed instead.
+    const autoPaid = itemsData
+      .filter((it) => it.paystackSubaccount)
+      .reduce((sum, it) => sum + it.vendorNetNaira, 0);
+    if (total - autoPaid < paystackFeeFor(total)) {
+      for (const it of itemsData) it.paystackSubaccount = null;
+    }
+
     // Dynamic split: aggregate each subaccount's net share (kobo). Vendors
     // without a subaccount are simply absent from the split, so their share
     // stays in PropertyLoop's account and is settled manually. PropertyLoop
-    // (the main account) always keeps commission + delivery + platform fee and
-    // bears the Paystack transaction fee.
+    // (the main account) keeps the commission and platform fee and bears the
+    // Paystack transaction fee.
     const shareBySubaccount = new Map<string, number>();
     for (const it of itemsData) {
       if (!it.paystackSubaccount) continue;
@@ -304,18 +329,21 @@ export class MarketplaceOrdersService {
         orderId: true,
         vendorNetNaira: true,
         commissionNaira: true,
+        deliveryShareNaira: true,
         quantity: true,
         unitPrice: true,
       },
     });
     const gross = rows.reduce((s, r) => s + r.unitPrice * r.quantity, 0);
     const commission = rows.reduce((s, r) => s + r.commissionNaira, 0);
+    const delivery = rows.reduce((s, r) => s + r.deliveryShareNaira, 0);
     const net = rows.reduce((s, r) => s + r.vendorNetNaira, 0);
     return {
       orders: new Set(rows.map((r) => r.orderId)).size,
       lineItems: rows.length,
       grossNaira: gross,
       commissionNaira: commission,
+      deliveryNaira: delivery,
       netNaira: net,
     };
   }
