@@ -131,9 +131,10 @@ export class MarketplaceProductsService {
 
   // ─── Vendor CRUD ──────────────────────────────────────────────────────────
 
+  /** What the seller has up now. Removed products only live on in old orders. */
   async listForStore(storeId: string) {
     const products = await this.prisma.marketplaceProduct.findMany({
-      where: { storeId },
+      where: { storeId, active: true },
       orderBy: { createdAt: 'desc' },
       include: { store: true },
     });

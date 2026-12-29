@@ -9,6 +9,11 @@ import { Prisma } from '../../generated/prisma/client';
 import { UpsertStoreDto } from './dto/upsert-store.dto';
 import { MAX_PERCENT_OFF } from './marketplace.constants';
 
+/** Lets the seller's page say when the store has nothing to buy. */
+const withProductCount = {
+  _count: { select: { products: { where: { active: true } } } },
+};
+
 @Injectable()
 export class MarketplaceStoresService {
   constructor(private readonly prisma: PrismaService) {}
@@ -51,7 +56,7 @@ export class MarketplaceStoresService {
   async getMyStore(ownerUserId: string) {
     const store = await this.prisma.marketplaceStore.findFirst({
       where: { ownerUserId },
-      include: { _count: { select: { products: true } } },
+      include: withProductCount,
     });
     return store ? this.serializeFull(store) : null;
   }
@@ -92,6 +97,7 @@ export class MarketplaceStoresService {
       const updated = await this.prisma.marketplaceStore.update({
         where: { id: existing.id },
         data,
+        include: withProductCount,
       });
       return this.serializeFull(updated);
     }
@@ -107,6 +113,7 @@ export class MarketplaceStoresService {
         policies: (dto.policies as object) ?? [],
         collections: (dto.collections as object) ?? [],
       },
+      include: withProductCount,
     });
     return this.serializeFull(created);
   }

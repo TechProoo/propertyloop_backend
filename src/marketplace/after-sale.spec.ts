@@ -1,10 +1,12 @@
+import { MarketplaceDisputesService } from './disputes.service';
+import { MarketplaceProductsService } from './products.service';
 import { MarketplaceOrdersService } from './orders.service';
 import { MarketplaceReviewsService } from './reviews.service';
 import { MarketplaceStoresService } from './stores.service';
 import { PaymentsService } from '../payments/payments.service';
 
 /** Tiny in-memory tables, enough for the updateMany calls these paths make. */
-function db(state: { order: any; items: any[]; products?: any[]; stores?: any[] }) {
+function db(state: { order: any; items: any[]; products?: any[]; stores?: any[]; users?: any[] }) {
   const ok = (row: any, where: any): boolean =>
     Object.entries(where).every(([k, v]: any) => {
       if (k === 'orderId') return true;
@@ -37,6 +39,7 @@ function db(state: { order: any; items: any[]; products?: any[]; stores?: any[] 
     marketplaceOrderItem: table(state.items),
     marketplaceProduct: table(state.products ?? []),
     marketplaceStore: table(state.stores ?? []),
+    user: { findMany: async () => state.users ?? [] },
   };
   prisma.$transaction = (fn: any) => fn(prisma);
   return prisma;
@@ -45,13 +48,16 @@ function db(state: { order: any; items: any[]; products?: any[]; stores?: any[] 
 describe('stock after a sale', () => {
   const pay = (state: any) => {
     const notify = jest.fn();
+    const sendEmail = jest.fn().mockResolvedValue(undefined);
     const service = new PaymentsService(
       db(state),
       { verifyTransaction: async () => ({ status: 'success', amount: 100 * state.order.total }) } as any,
-      {} as any,
+      { get: () => 'https://x' } as any,
       { notify } as any,
+      undefined,
+      { sendEmail } as any,
     );
-    return { notify, run: () => service.handleMarketplaceChargeSuccess('ref') };
+    return { notify, sendEmail, run: () => service.handleMarketplaceChargeSuccess('ref') };
   };
   const sale = () => ({
     order: { id: 'o', orderNumber: 'PLM-1', status: 'PENDING', total: 10, buyerName: 'Bola' },
@@ -78,6 +84,32 @@ describe('stock after a sale', () => {
     ]);
     expect(notify.mock.calls[0][0].body).toContain('Lamp is now sold out.');
     expect(notify.mock.calls[0][0].body).not.toContain('Chair is now');
+  });
+
+  it.each([
+    [{ id: 'bank' }, null, 'We will send it to your bank'],
+    [null, null, 'Add your bank details'],
+    [{ id: 'bank' }, 'ACCT', 'Paystack is sending your share'],
+  ])('emails the seller what sold, where to take it, and how they are paid', async (vendorBankAccount, sub, line) => {
+    const base = sale();
+    const state = {
+      ...base,
+      order: { ...base.order, address: '1 Test St', city: 'Lekki', state: 'Lagos', buyerPhone: '0803' },
+      items: [
+        ...base.items.map((i) => ({ ...i, paystackSubaccount: sub })),
+        { productId: 'z', quantity: 1, vendorUserId: 'other', name: 'Secret', storeName: 'Z', vendorNetNaira: 1, paystackSubaccount: null },
+      ],
+      users: [{ id: 'v', name: 'Ada Obi', email: 'ada@x.co', vendorBankAccount }],
+    };
+    const { run, sendEmail } = pay(state);
+    await run();
+    await new Promise((r) => setImmediate(r));
+    expect(sendEmail).toHaveBeenCalledTimes(1);
+    const { to, text } = sendEmail.mock.calls[0][0];
+    expect(to).toBe('ada@x.co');
+    for (const part of ['2 x Chair, 1 x Lamp, 1 x Table', '1 Test St, Lekki, Lagos', '0803', line, 'https://x/marketplace/vendor'])
+      expect(text).toContain(part);
+    expect(text).not.toContain('Secret');
   });
 
   it('counts a sale once when Paystack and the buyer both confirm it together', async () => {
@@ -128,6 +160,40 @@ describe('marking an order delivered', () => {
       expect(state.items.some((i) => i.deliveredAt)).toBe(false);
     },
   );
+});
+
+describe('refunding an order', () => {
+  it.each([[undefined, 'do not send it'], [4, '₦4 of order PLM-1']])('tells the seller (%s)', async (refundNaira, line) => {
+    const notify = jest.fn();
+    const sendEmail = jest.fn().mockResolvedValue(undefined);
+    const order = { id: 'o', orderNumber: 'PLM-1', status: 'PAID', total: 10, refundedNaira: 0, buyerName: 'Bola', items: [{ vendorUserId: 'v' }, { vendorUserId: 'v' }] };
+    const service = new MarketplaceDisputesService(
+      {
+        marketplaceOrder: { findUnique: async () => order, update: jest.fn() },
+        marketplaceOrderItem: { updateMany: jest.fn() },
+        user: { findMany: async () => [{ id: 'v', name: 'Ada', email: 'ada@x.co' }] },
+        $transaction: async () => [],
+      } as any,
+      { refundTransaction: jest.fn() } as any,
+      { notify } as any,
+      {} as any,
+      { sendEmail } as any,
+      { get: () => 'https://x' } as any,
+    );
+    await service.refundOrder('o', { refundNaira });
+    await new Promise((r) => setImmediate(r));
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(sendEmail).toHaveBeenCalledTimes(1);
+    expect(sendEmail.mock.calls[0][0].text).toContain(line);
+  });
+});
+
+describe("the seller's own product list", () => {
+  it('leaves out what they removed', async () => {
+    const findMany = jest.fn().mockResolvedValue([]);
+    await new MarketplaceProductsService({ marketplaceProduct: { findMany } } as any).listForStore('s');
+    expect(findMany.mock.calls[0][0].where).toEqual({ storeId: 's', active: true });
+  });
 });
 
 describe('rating a purchase', () => {

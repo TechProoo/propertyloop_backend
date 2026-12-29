@@ -8,6 +8,9 @@ import { PrismaService } from '../prisma/prisma.service';
 import { PaystackService } from '../payments/paystack.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { StaffAlertsService } from '../staff-alerts/staff-alerts.service';
+import { ConfigService } from '@nestjs/config';
+import { MailService } from '../mail/mail.service';
+import { sendPlainEmail } from '../mail/plain-email';
 import { NotificationType } from '../notifications/notification-types';
 import type { CurrentUserData } from '../auth/decorators/current-user.decorator';
 
@@ -30,6 +33,8 @@ export class MarketplaceDisputesService {
     private readonly paystack: PaystackService,
     private readonly notifications: NotificationsService,
     private readonly staffAlerts: StaffAlertsService,
+    private readonly mail: MailService,
+    private readonly config: ConfigService,
   ) {}
 
   // ─── Buyer ──────────────────────────────────────────────────────────────
@@ -81,20 +86,12 @@ export class MarketplaceDisputesService {
     });
 
     // Tell the vendors whose goods are in the order, and the marketplace admin.
-    const vendorIds = [...new Set(order.items.map((i) => i.vendorUserId))];
-    for (const vendorUserId of vendorIds) {
-      void this.notifications.notify({
-        userId: vendorUserId,
-        type: NotificationType.MARKETPLACE_DISPUTE_OPENED,
-        title: 'Order disputed',
-        body: `${order.buyerName} opened a dispute on order ${order.orderNumber}: ${dispute.reason}. Our team will review it.`,
-        data: {
-          orderId: order.id,
-          orderNumber: order.orderNumber,
-          disputeId: dispute.id,
-        },
-      });
-    }
+    await this.tellVendors(order, {
+      type: NotificationType.MARKETPLACE_DISPUTE_OPENED,
+      title: 'Order disputed',
+      body: `${order.buyerName} opened a dispute on order ${order.orderNumber}: ${dispute.reason}. Our team will review it.`,
+      data: { disputeId: dispute.id },
+    });
     this.staffAlerts.marketplaceDisputeOpened(order.orderNumber, dispute.reason);
 
     return this.serializeDispute(dispute, order);
@@ -164,6 +161,12 @@ export class MarketplaceDisputesService {
           },
         });
       }
+      await this.tellVendors(dispute.order, {
+        type: NotificationType.MARKETPLACE_DISPUTE_RESOLVED,
+        title: 'Dispute closed',
+        body: `We reviewed the dispute on order ${dispute.order.orderNumber} and did not refund the buyer. If you have not delivered it yet, go ahead.`,
+        data: { disputeId },
+      });
       const updated = await this.prisma.marketplaceDispute.findUnique({
         where: { id: disputeId },
         include: { order: { include: { items: true } } },
@@ -288,11 +291,72 @@ export class MarketplaceDisputesService {
       });
     }
 
+    await this.tellVendors(order, {
+      type: NotificationType.MARKETPLACE_ORDER_REFUNDED,
+      title: isFull ? 'Order refunded' : 'Order partly refunded',
+      body: isFull
+        ? `Order ${order.orderNumber} was refunded to ${order.buyerName}. If you have not delivered it, do not send it.`
+        : `₦${refundNaira.toLocaleString('en-NG')} of order ${order.orderNumber} was refunded to ${order.buyerName}. Our team will tell you if it changes what you are paid.`,
+    });
+
     console.log(
       `Marketplace refund: order ${order.orderNumber} refunded ${refundNaira} (full=${isFull}) by staff ${opts.staffId ?? 'system'}`,
     );
 
     return { refundNaira, full: isFull };
+  }
+
+  /**
+   * Notify and email every vendor in an order. Emailed too because the website
+   * has no notification list for sellers. Never throws: what it reports has
+   * already happened.
+   */
+  private async tellVendors(
+    order: {
+      id: string;
+      orderNumber: string;
+      items: { vendorUserId: string }[];
+    },
+    note: {
+      type: string;
+      title: string;
+      body: string;
+      data?: Record<string, unknown>;
+    },
+  ) {
+    try {
+      const vendors = await this.prisma.user.findMany({
+        where: { id: { in: order.items.map((i) => i.vendorUserId) } },
+        select: { id: true, name: true, email: true },
+      });
+      const site =
+        this.config.get<string>('FRONTEND_URL') || 'https://propertyloop.ng';
+      for (const vendor of vendors) {
+        void this.notifications.notify({
+          ...note,
+          userId: vendor.id,
+          data: {
+            orderId: order.id,
+            orderNumber: order.orderNumber,
+            ...note.data,
+          },
+        });
+        sendPlainEmail(
+          this.mail,
+          vendor.email,
+          `${note.title}: ${order.orderNumber}`,
+          [
+            `Hi ${vendor.name.split(' ')[0]},`,
+            note.body,
+            `See the order in your store: ${site}/marketplace/vendor`,
+          ],
+        );
+      }
+    } catch (err) {
+      console.error(
+        `Could not tell vendors about ${order.orderNumber}: ${(err as Error).message}`,
+      );
+    }
   }
 
   // ─── Serialize ────────────────────────────────────────────────────────────

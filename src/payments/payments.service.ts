@@ -24,6 +24,8 @@ import {
   AGENT_MONTHLY_AMOUNT_KOBO,
   AGENT_MONTHLY_PLAN_KEY,
 } from '../agents/agent-subscription';
+import { MailService } from '../mail/mail.service';
+import { sendPlainEmail } from '../mail/plain-email';
 import { StaffAlertsService } from '../staff-alerts/staff-alerts.service';
 
 @Injectable()
@@ -34,6 +36,7 @@ export class PaymentsService {
     private configService: ConfigService,
     private notifications: NotificationsService,
     @Optional() private readonly alerts?: StaffAlertsService,
+    @Optional() private readonly mail?: MailService,
   ) {}
 
   async initializeJobPayment(
@@ -366,9 +369,8 @@ export class PaymentsService {
       if (!soldOut) return;
 
       // One notification per vendor with items in this order, each naming only
-      // their own lines and their own net payout. Vendors whose share was split
-      // to their bank are told it has been settled; the rest that a payout is
-      // on the way.
+      // their own lines and their own net payout. It is emailed too: the website
+      // has no notification list for sellers.
       const byVendor = new Map<
         string,
         { count: number; net: number; storeName: string; paidOut: boolean }
@@ -386,10 +388,45 @@ export class PaymentsService {
         byVendor.set(item.vendorUserId, agg);
       }
 
+      const vendors = await this.prisma.user.findMany({
+        where: { id: { in: [...byVendor.keys()] } },
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          vendorBankAccount: { select: { id: true } },
+        },
+      });
+      const site =
+        this.configService.get<string>('FRONTEND_URL') ||
+        'https://propertyloop.ng';
+
       for (const [vendorUserId, agg] of byVendor) {
+        const vendor = vendors.find((v) => v.id === vendorUserId);
+        const share = `₦${agg.net.toLocaleString('en-NG')}`;
         const settled = agg.paidOut
-          ? `Your share of ₦${agg.net.toLocaleString('en-NG')} has been paid to your bank.`
-          : `Your share: ₦${agg.net.toLocaleString('en-NG')} — payout on the way. If you have not added your payout bank yet, add it in Settings to be paid automatically.`;
+          ? `Paystack is sending your share of ${share} to your bank.`
+          : vendor?.vendorBankAccount
+            ? `Your share is ${share}. We will send it to your bank.`
+            : `Your share is ${share}. Add your bank details so we can pay you.`;
+        if (this.mail && vendor) {
+          sendPlainEmail(
+            this.mail,
+            vendor.email,
+            `New order for ${agg.storeName}: ${order.orderNumber}`,
+            [
+              `Hi ${vendor.name.split(' ')[0]},`,
+              `${order.buyerName} has paid for: ${order.items
+                .filter((i) => i.vendorUserId === vendorUserId)
+                .map((i) => `${i.quantity} x ${i.name}`)
+                .join(', ')}.`,
+              `Deliver to: ${order.address}, ${order.city}, ${order.state}. Buyer's phone: ${order.buyerPhone}.`,
+              ...(order.notes ? [`Buyer's note: ${order.notes}`] : []),
+              settled,
+              `When the buyer has it, mark the order as delivered here: ${site}/marketplace/vendor`,
+            ],
+          );
+        }
         void this.notifications.notify({
           userId: vendorUserId,
           type: NotificationType.MARKETPLACE_ORDER_PAID,

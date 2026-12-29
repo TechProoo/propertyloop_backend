@@ -52,8 +52,8 @@ export const NotificationType = {
   MARKETPLACE_ORDER_PAID: 'MARKETPLACE_ORDER_PAID', // → vendor. data: { orderId, orderNumber } — buyer paid, prepare items
   MARKETPLACE_ORDER_DELIVERED: 'MARKETPLACE_ORDER_DELIVERED', // → buyer. data: { orderId, orderNumber } — vendor delivered it, can be rated
   MARKETPLACE_DISPUTE_OPENED: 'MARKETPLACE_DISPUTE_OPENED', // → vendor. data: { orderId, orderNumber, disputeId } — buyer raised a dispute
-  MARKETPLACE_DISPUTE_RESOLVED: 'MARKETPLACE_DISPUTE_RESOLVED', // → buyer. data: { orderId, orderNumber, disputeId } — admin decided
-  MARKETPLACE_ORDER_REFUNDED: 'MARKETPLACE_ORDER_REFUNDED', // → buyer. data: { orderId, orderNumber } — money returned
+  MARKETPLACE_DISPUTE_RESOLVED: 'MARKETPLACE_DISPUTE_RESOLVED', // → buyer (+ vendors when no refund). data: { orderId, orderNumber, disputeId } — admin decided
+  MARKETPLACE_ORDER_REFUNDED: 'MARKETPLACE_ORDER_REFUNDED', // → buyer + vendor(s). data: { orderId, orderNumber } — money returned
 
   // Misc
   MESSAGE: 'MESSAGE',

@@ -359,11 +359,14 @@ export class MarketplaceOrdersService {
 
   // ─── Vendor views ─────────────────────────────────────────────────────────
 
-  /** Paid orders that contain at least one of this vendor's items. */
+  /**
+   * Paid orders that contain at least one of this vendor's items. Disputed and
+   * refunded ones stay in view, so nobody ships an order that was called off.
+   */
   async listForVendor(vendorUserId: string, page = 1, limit = 24) {
     const skip = (page - 1) * limit;
     const where: Prisma.MarketplaceOrderWhereInput = {
-      status: { in: ['PAID', 'FULFILLED'] },
+      status: { in: ['PAID', 'FULFILLED', 'DISPUTED', 'REFUNDED'] },
       items: { some: { vendorUserId } },
     };
     const [orders, total] = await Promise.all([
@@ -595,6 +598,7 @@ export class MarketplaceOrdersService {
       deliveryFee: order.deliveryFee,
       platformFee: order.platformFee,
       total: order.total,
+      refundedNaira: order.refundedNaira || undefined,
       paidAt: order.paidAt ?? undefined,
       placedAt: order.createdAt,
       items: Array.isArray(order.items)
