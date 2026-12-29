@@ -330,20 +330,40 @@ export class PaymentsService {
       // one without is owed and settled manually (OWED). The split itself was
       // set on the transaction at order creation — this only records the
       // outcome for the books and the admin view.
-      await this.prisma.$transaction([
-        this.prisma.marketplaceOrder.update({
-          where: { id: order.id },
+      // The webhook and the buyer's return can both land here at once, so the
+      // status flip decides which of them counts the stock and tells vendors.
+      const soldOut = await this.prisma.$transaction(async (tx) => {
+        const { count } = await tx.marketplaceOrder.updateMany({
+          where: { id: order.id, status: 'PENDING' },
           data: { status: 'PAID', paidAt: new Date() },
-        }),
-        this.prisma.marketplaceOrderItem.updateMany({
+        });
+        if (!count) return null;
+        await tx.marketplaceOrderItem.updateMany({
           where: { orderId: order.id, paystackSubaccount: { not: null } },
           data: { payoutStatus: 'PAID_OUT' },
-        }),
-        this.prisma.marketplaceOrderItem.updateMany({
+        });
+        await tx.marketplaceOrderItem.updateMany({
           where: { orderId: order.id, paystackSubaccount: null },
           data: { payoutStatus: 'OWED' },
-        }),
-      ]);
+        });
+
+        // Take what was sold off the shelf. Products without a stock count
+        // (made to order) are left alone.
+        const gone = new Set<string>();
+        for (const item of order.items) {
+          await tx.marketplaceProduct.updateMany({
+            where: { id: item.productId, stockQty: { not: null } },
+            data: { stockQty: { decrement: item.quantity } },
+          });
+          const { count: emptied } = await tx.marketplaceProduct.updateMany({
+            where: { id: item.productId, stockQty: { lte: 0 } },
+            data: { stockQty: 0, inStock: false },
+          });
+          if (emptied) gone.add(item.productId);
+        }
+        return gone;
+      });
+      if (!soldOut) return;
 
       // One notification per vendor with items in this order, each naming only
       // their own lines and their own net payout. Vendors whose share was split
@@ -376,7 +396,12 @@ export class PaymentsService {
           title: 'New order — payment received',
           body: `${order.buyerName} ordered ${agg.count} item${
             agg.count === 1 ? '' : 's'
-          } from ${agg.storeName}. ${settled} Prepare it for delivery.`,
+          } from ${agg.storeName}. ${settled} Prepare it for delivery.${order.items
+            .filter(
+              (i) => i.vendorUserId === vendorUserId && soldOut.has(i.productId),
+            )
+            .map((i) => ` ${i.name} is now sold out.`)
+            .join('')}`,
           data: { orderId: order.id, orderNumber: order.orderNumber },
         });
       }

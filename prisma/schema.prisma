@@ -1097,17 +1097,25 @@ model MarketplaceStore {
 
   responseTime  String   @default("within a day")
   deliveryAreas String[]
-  // Flexible per-store JSON: policies [{icon,label,detail}], promo {title,subtitle,code},
+
+  // The seller's own delivery price per order. 0 = always free. When
+  // freeDeliveryFrom is set, orders of that much or more from this store
+  // ship free.
+  deliveryFeeNaira Int  @default(5000)
+  freeDeliveryFrom Int? @default(250000)
+
+  // Flexible per-store JSON: policies [{icon,label,detail}], promo {title,subtitle,code,percentOff},
   // collections [{id,title,subtitle,image}]. Shaped to match the storefront UI.
-  policies      Json     @default("[]")
-  promo         Json?
-  collections   Json     @default("[]")
+  policies    Json  @default("[]")
+  promo       Json?
+  collections Json  @default("[]")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   products   MarketplaceProduct[]
   orderItems MarketplaceOrderItem[]
+  reviews    MarketplaceReview[]
 
   @@index([ownerUserId])
   @@index([category])
@@ -1142,6 +1150,7 @@ model MarketplaceProduct {
   updatedAt DateTime @updatedAt
 
   orderItems MarketplaceOrderItem[]
+  reviews    MarketplaceReview[]
 
   @@index([storeId])
   @@index([category])
@@ -1170,6 +1179,10 @@ model MarketplaceOrder {
   deliveryFee Int
   platformFee Int // buyer-facing service fee (distinct from vendor commission)
   total       Int
+
+  // Taken off by a store's code. subtotal is before it, total is after.
+  discountNaira Int     @default(0)
+  discountCode  String?
 
   status      MarketplaceOrderStatus @default(PENDING)
   paystackRef String                 @unique
@@ -1204,16 +1217,19 @@ model MarketplaceOrderItem {
   name         String
   image        String
   storeName    String
-  category     String @default("") // product category at order time — drives the commission rate
+  category     String @default("") // product category at order time
   vendorUserId String // store owner at order time — who the payout is owed to
   unitPrice    Int
   quantity     Int
   options      Json? // selected variant, e.g. { "Colour": "Olive" }
 
-  // Commission split, fixed at order creation (deterministic from price × qty × pct).
+  // This line's share of the store's discount code, paid for by the vendor.
+  discountNaira Int @default(0)
+
+  // Commission split, fixed at order creation. Taken after any discount.
   commissionPct      Int
   commissionNaira    Int
-  // This store's share of the order's delivery fee, on its first line only.
+  // The store's delivery fee for this order, on its first line only.
   // Already counted in vendorNetNaira, which is all the vendor is due.
   deliveryShareNaira Int @default(0)
   vendorNetNaira     Int
@@ -1229,12 +1245,38 @@ model MarketplaceOrderItem {
   referredByUserId String?
   referredBy       User?   @relation("MarketplaceReferredItems", fields: [referredByUserId], references: [id], onDelete: SetNull)
 
+  // Set when the vendor marks their part of the order delivered.
+  deliveredAt DateTime?
+  review      MarketplaceReview?
+
   createdAt DateTime @default(now())
 
   @@index([orderId])
   @@index([storeId])
   @@index([vendorUserId])
   @@index([referredByUserId])
+}
+
+/// A buyer's rating of something they bought and received. One per order line,
+/// so only a real, delivered order can be rated. The product's and the store's
+/// averages are both worked out from these.
+model MarketplaceReview {
+  id          String               @id @default(cuid())
+  orderItemId String               @unique
+  orderItem   MarketplaceOrderItem @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+  productId   String
+  product     MarketplaceProduct   @relation(fields: [productId], references: [id], onDelete: Cascade)
+  storeId     String
+  store       MarketplaceStore     @relation(fields: [storeId], references: [id], onDelete: Cascade)
+
+  authorName String // first name and initial only
+  rating     Int
+  comment    String @default("")
+
+  createdAt DateTime @default(now())
+
+  @@index([productId])
+  @@index([storeId])
 }
 
 /// A buyer-raised dispute on a paid marketplace order. An admin with

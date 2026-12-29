@@ -5,7 +5,9 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { Prisma } from '../../generated/prisma/client';
 import { UpsertStoreDto } from './dto/upsert-store.dto';
+import { MAX_PERCENT_OFF } from './marketplace.constants';
 
 @Injectable()
 export class MarketplaceStoresService {
@@ -13,14 +15,19 @@ export class MarketplaceStoresService {
 
   // ─── Public ───────────────────────────────────────────────────────────────
 
-  /** Active stores, newest first, with a product count for the hub cards. */
+  /**
+   * Active stores with a product count for the hub cards. Stores with something
+   * to buy come first; empty ones follow, shown as "Opening soon".
+   */
   async listPublic() {
     const stores = await this.prisma.marketplaceStore.findMany({
       where: { active: true },
       orderBy: [{ verified: 'desc' }, { ordersFulfilled: 'desc' }, { createdAt: 'desc' }],
       include: { _count: { select: { products: { where: { active: true } } } } },
     });
-    return stores.map((s) => this.serializeCard(s));
+    return stores
+      .map((s) => this.serializeCard(s))
+      .sort((a, b) => Number(b.live) - Number(a.live));
   }
 
   /** One store by slug, with its active products — the storefront page payload. */
@@ -32,6 +39,7 @@ export class MarketplaceStoresService {
           where: { active: true },
           orderBy: { createdAt: 'desc' },
         },
+        reviews: { orderBy: { createdAt: 'desc' }, take: 20 },
       },
     });
     if (!store || !store.active) throw new NotFoundException('Store not found');
@@ -72,8 +80,11 @@ export class MarketplaceStoresService {
       established: dto.established ?? undefined,
       responseTime: dto.responseTime ?? undefined,
       deliveryAreas: dto.deliveryAreas ?? undefined,
+      deliveryFeeNaira: dto.deliveryFeeNaira ?? undefined,
+      // null turns free delivery off; leaving it out keeps what was there.
+      freeDeliveryFrom: dto.freeDeliveryFrom,
       policies: (dto.policies as object) ?? undefined,
-      promo: (dto.promo as object) ?? undefined,
+      promo: this.cleanPromo(dto.promo),
       collections: (dto.collections as object) ?? undefined,
     };
 
@@ -136,6 +147,33 @@ export class MarketplaceStoresService {
     return store.id;
   }
 
+  /** null removes the promotion; leaving it out keeps what was there. */
+  private cleanPromo(raw: unknown) {
+    if (raw === undefined) return undefined;
+    if (raw === null) return Prisma.DbNull;
+    const p = raw as Record<string, unknown>;
+    const text = (v: unknown, max: number) =>
+      typeof v === 'string' ? v.trim().slice(0, max) : '';
+    const promo: Record<string, string | number> = {
+      title: text(p.title, 80),
+      subtitle: text(p.subtitle, 160),
+      code: text(p.code, 40).toUpperCase(),
+    };
+    if (!promo.title || !promo.code) {
+      throw new BadRequestException('A promotion needs a title and a code.');
+    }
+    if (p.percentOff !== undefined && p.percentOff !== null) {
+      const pct = Number(p.percentOff);
+      if (!Number.isInteger(pct) || pct < 1 || pct > MAX_PERCENT_OFF) {
+        throw new BadRequestException(
+          `The discount must be between 1% and ${MAX_PERCENT_OFF}%.`,
+        );
+      }
+      promo.percentOff = pct;
+    }
+    return promo as Prisma.InputJsonObject;
+  }
+
   private async generateUniqueSlug(name: string): Promise<string> {
     const base =
       name
@@ -164,9 +202,10 @@ export class MarketplaceStoresService {
       banner: store.banner,
       accent: store.accent,
       rating: store.rating,
+      reviews: store.reviewsCount,
       productsCount: store._count?.products ?? 0,
       verified: store.verified,
-      live: true,
+      live: (store._count?.products ?? 0) > 0,
     };
   }
 
@@ -194,6 +233,9 @@ export class MarketplaceStoresService {
       ordersFulfilled: store.ordersFulfilled,
       responseTime: store.responseTime,
       deliveryAreas: store.deliveryAreas,
+      deliveryFeeNaira: store.deliveryFeeNaira,
+      freeDeliveryFrom: store.freeDeliveryFrom,
+      reviewsList: store.reviews?.map(serializeReview),
       policies: store.policies,
       promo: store.promo,
       collections: store.collections,
@@ -203,6 +245,19 @@ export class MarketplaceStoresService {
         : undefined,
     };
   }
+}
+
+export function serializeReview(r: any) {
+  return {
+    author: r.authorName,
+    rating: r.rating,
+    comment: r.comment,
+    when: new Date(r.createdAt).toLocaleDateString('en-GB', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    }),
+  };
 }
 
 /**

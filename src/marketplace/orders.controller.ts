@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  HttpCode,
   Param,
   Post,
   Query,
@@ -10,7 +11,12 @@ import {
 } from '@nestjs/common';
 import { MarketplaceOrdersService } from './orders.service';
 import { MarketplaceDisputesService } from './disputes.service';
-import { CreateMarketplaceOrderDto } from './dto/create-order.dto';
+import { MarketplaceReviewsService } from './reviews.service';
+import {
+  CreateMarketplaceOrderDto,
+  QuoteMarketplaceOrderDto,
+} from './dto/create-order.dto';
+import { CreateReviewDto } from './dto/review.dto';
 import { RaiseDisputeDto } from './dto/dispute.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -27,6 +33,7 @@ export class MarketplaceOrdersController {
   constructor(
     private readonly service: MarketplaceOrdersService,
     private readonly disputes: MarketplaceDisputesService,
+    private readonly reviews: MarketplaceReviewsService,
   ) {}
 
   // Guests and signed-in buyers can both check out. When signed in, the order
@@ -38,6 +45,24 @@ export class MarketplaceOrdersController {
     @Req() req: { user?: CurrentUserData },
   ) {
     return this.service.createAndInitialize(dto, req.user);
+  }
+
+  // Prices a cart without ordering: each store's delivery, any discount code.
+  @Post('quote')
+  @HttpCode(200)
+  quote(@Body() dto: QuoteMarketplaceOrderDto) {
+    return this.service.quote(dto);
+  }
+
+  // A buyer rates something from a delivered order. Same access as a dispute.
+  @UseGuards(OptionalJwtAuthGuard)
+  @Post(':orderNumber/reviews')
+  review(
+    @Param('orderNumber') orderNumber: string,
+    @Body() dto: CreateReviewDto,
+    @Req() req: { user?: CurrentUserData },
+  ) {
+    return this.reviews.create(orderNumber, dto, req.user);
   }
 
   // Public verify-on-return. The reference is unguessable, so a guest can

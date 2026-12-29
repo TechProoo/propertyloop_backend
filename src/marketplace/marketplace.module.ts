@@ -9,6 +9,8 @@ import { MarketplaceStoresService } from './stores.service';
 import { MarketplaceProductsService } from './products.service';
 import { MarketplaceOrdersService } from './orders.service';
 import { MarketplaceDisputesService } from './disputes.service';
+import { MarketplaceReviewsService } from './reviews.service';
+import { MailModule } from '../mail/mail.module';
 import { MarketplaceAdminService } from './admin.service';
 import { MarketplaceStoresController } from './stores.controller';
 import { MarketplaceProductsController } from './products.controller';
@@ -29,6 +31,7 @@ import { MarketplaceAdminController } from './admin.controller';
     StaffModule,
     StaffAlertsModule,
     NotificationsModule,
+    MailModule,
   ],
   controllers: [
     MarketplaceStoresController,
@@ -42,6 +45,7 @@ import { MarketplaceAdminController } from './admin.controller';
     MarketplaceProductsService,
     MarketplaceOrdersService,
     MarketplaceDisputesService,
+    MarketplaceReviewsService,
     MarketplaceAdminService,
   ],
   exports: [MarketplaceStoresService, MarketplaceOrdersService],

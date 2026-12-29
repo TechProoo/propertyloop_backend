@@ -1,5 +1,6 @@
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
   IsArray,
   IsBoolean,
   IsIn,
@@ -19,7 +20,7 @@ export class CreateProductDto {
   @IsString() @IsNotEmpty() @MaxLength(80) category: string;
   @IsString() @IsNotEmpty() @MaxLength(600) coverImage: string;
 
-  @IsArray() @IsOptional() @IsString({ each: true }) gallery?: string[];
+  @IsArray() @ArrayMaxSize(10) @IsOptional() @IsString({ each: true }) @MaxLength(600, { each: true }) gallery?: string[];
   @IsOptional() specs?: unknown; // [{label,value}]
   @IsOptional() options?: unknown; // [{label, values:[...]}]
 
@@ -38,7 +39,7 @@ export class UpdateProductDto {
   @Type(() => Number) @IsInt() @Min(1) @IsOptional() compareAtNaira?: number;
   @IsString() @IsNotEmpty() @MaxLength(80) @IsOptional() category?: string;
   @IsString() @IsNotEmpty() @MaxLength(600) @IsOptional() coverImage?: string;
-  @IsArray() @IsOptional() @IsString({ each: true }) gallery?: string[];
+  @IsArray() @ArrayMaxSize(10) @IsOptional() @IsString({ each: true }) @MaxLength(600, { each: true }) gallery?: string[];
   @IsOptional() specs?: unknown;
   @IsOptional() options?: unknown;
   @IsString() @IsIn(['new', 'bestseller', 'sale']) @IsOptional() tag?: string;

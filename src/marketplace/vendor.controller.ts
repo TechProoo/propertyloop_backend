@@ -101,6 +101,14 @@ export class MarketplaceVendorController {
     );
   }
 
+  @Post('orders/:id/delivered')
+  markDelivered(
+    @CurrentUser() user: CurrentUserData,
+    @Param('id') id: string,
+  ) {
+    return this.orders.markDelivered(user.id, id);
+  }
+
   @Get('earnings')
   earnings(@CurrentUser() user: CurrentUserData) {
     return this.orders.earningsForVendor(user.id);

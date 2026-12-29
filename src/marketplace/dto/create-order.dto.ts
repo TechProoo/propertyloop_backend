@@ -1,5 +1,6 @@
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
   ArrayMinSize,
   IsArray,
   IsEmail,
@@ -26,6 +27,18 @@ export class CreateMarketplaceOrderItemDto {
   @IsString() @IsOptional() @MaxLength(40) referralCode?: string;
 }
 
+/** A cart to price: what the buyer would pay, without ordering anything. */
+export class QuoteMarketplaceOrderDto {
+  @IsString() @IsOptional() @MaxLength(40) discountCode?: string;
+
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(100)
+  @ValidateNested({ each: true })
+  @Type(() => CreateMarketplaceOrderItemDto)
+  items: CreateMarketplaceOrderItemDto[];
+}
+
 export class CreateMarketplaceOrderDto {
   @IsString() @IsNotEmpty() @MaxLength(120) buyerName: string;
   @IsEmail() @MaxLength(160) buyerEmail: string;
@@ -35,6 +48,13 @@ export class CreateMarketplaceOrderDto {
   @IsString() @IsNotEmpty() @MaxLength(80) city: string;
   @IsString() @IsNotEmpty() @MaxLength(80) state: string;
   @IsString() @IsOptional() @MaxLength(500) notes?: string;
+
+  // A store's code. Takes that store's percentage off its own items.
+  @IsString() @IsOptional() @MaxLength(40) discountCode?: string;
+
+  // The total the buyer was shown. If prices or delivery have changed since,
+  // the order is refused instead of charging something they did not see.
+  @IsInt() @IsOptional() expectedTotal?: number;
 
   // Mobile/web callers can pass their own return URL (deep link or page). The
   // service wraps a mobile scheme in the https bounce; web callers get the

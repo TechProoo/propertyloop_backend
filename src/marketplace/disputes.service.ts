@@ -114,8 +114,8 @@ export class MarketplaceDisputesService {
   /**
    * Admin resolves a dispute. `action: 'refund'` issues a Paystack refund (full
    * when refundNaira is omitted, else partial) and marks the order REFUNDED;
-   * `action: 'reject'` closes it with no money moved and returns the order to
-   * PAID.
+   * `action: 'reject'` closes it with no money moved and puts the order
+   * back to where it was (PAID, or FULFILLED if it had been delivered).
    */
   async resolve(
     disputeId: string,
@@ -144,7 +144,11 @@ export class MarketplaceDisputesService {
         }),
         this.prisma.marketplaceOrder.update({
           where: { id: dispute.orderId },
-          data: { status: 'PAID' },
+          data: {
+            status: dispute.order.items.every((i) => i.deliveredAt)
+              ? 'FULFILLED'
+              : 'PAID',
+          },
         }),
       ]);
       if (dispute.raisedByUserId) {

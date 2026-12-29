@@ -7,7 +7,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { Prisma } from '../../generated/prisma/client';
 import { ListMarketplaceProductsDto } from './dto/list-products.dto';
 import { CreateProductDto, UpdateProductDto } from './dto/upsert-product.dto';
-import { serializeProduct } from './stores.service';
+import { serializeProduct, serializeReview } from './stores.service';
 
 @Injectable()
 export class MarketplaceProductsService {
@@ -88,7 +88,10 @@ export class MarketplaceProductsService {
   async getByIdPublic(id: string) {
     const product = await this.prisma.marketplaceProduct.findUnique({
       where: { id },
-      include: { store: true },
+      include: {
+        store: true,
+        reviews: { orderBy: { createdAt: 'desc' }, take: 20 },
+      },
     });
     if (!product || !product.active || !product.store.active) {
       throw new NotFoundException('Product not found');
@@ -107,6 +110,7 @@ export class MarketplaceProductsService {
 
     return {
       ...serializeProduct(product),
+      reviewsList: product.reviews.map(serializeReview),
       store: {
         ownerUserId: product.store.ownerUserId,
         slug: product.store.slug,
@@ -118,6 +122,8 @@ export class MarketplaceProductsService {
         ordersFulfilled: product.store.ordersFulfilled,
         policies: product.store.policies,
         promo: product.store.promo,
+        deliveryFeeNaira: product.store.deliveryFeeNaira,
+        freeDeliveryFrom: product.store.freeDeliveryFrom,
       },
       related: related.map((p) => serializeProduct(p)),
     };
@@ -151,7 +157,7 @@ export class MarketplaceProductsService {
         options: (dto.options as object) ?? [],
         tag: dto.tag ?? null,
         bulkEligible: dto.bulkEligible ?? false,
-        inStock: dto.inStock ?? true,
+        inStock: dto.stockQty === 0 ? false : (dto.inStock ?? true),
         stockQty: dto.stockQty ?? null,
         active: dto.active ?? true,
       },
@@ -178,7 +184,7 @@ export class MarketplaceProductsService {
           dto.options === undefined ? undefined : (dto.options as object),
         tag: dto.tag === undefined ? undefined : dto.tag,
         bulkEligible: dto.bulkEligible ?? undefined,
-        inStock: dto.inStock ?? undefined,
+        inStock: dto.stockQty === 0 ? false : (dto.inStock ?? undefined),
         stockQty: dto.stockQty === undefined ? undefined : dto.stockQty,
         active: dto.active ?? undefined,
       },

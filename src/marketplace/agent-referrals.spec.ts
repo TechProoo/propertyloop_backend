@@ -7,8 +7,9 @@ const product = (id: string, storeId: string) => ({
   coverImage: 'x',
   category: 'Furniture',
   priceNaira: 100_000,
+  stockQty: null,
   inStock: true,
-  store: { name: storeId, active: true, ownerUserId: 'v-' + storeId, commissionPctOverride: null },
+  store: { name: storeId, active: true, ownerUserId: 'v-' + storeId, commissionPctOverride: null, deliveryFeeNaira: 5_000, freeDeliveryFrom: null },
 });
 
 function setup(agents: { id: string; referralCode: string }[] = []) {
@@ -32,6 +33,8 @@ function setup(agents: { id: string; referralCode: string }[] = []) {
     paystack as any,
     {} as any,
     { get: () => 'https://x' } as any,
+    {} as any,
+    {} as any,
   );
   return { service, prisma, create, paystack };
 }
@@ -94,9 +97,9 @@ describe('agent store links', () => {
     const { service, prisma } = setup();
     const store = { slug: 'tiles', name: 'Tiles' };
     prisma.marketplaceOrderItem.findMany.mockResolvedValue([
-      { orderId: 'o1', quantity: 2, unitPrice: 5_000, store },
-      { orderId: 'o1', quantity: 1, unitPrice: 1_000, store },
-      { orderId: 'o2', quantity: 1, unitPrice: 4_000, store },
+      { orderId: 'o1', quantity: 2, unitPrice: 5_000, discountNaira: 0, store },
+      { orderId: 'o1', quantity: 1, unitPrice: 1_000, discountNaira: 0, store },
+      { orderId: 'o2', quantity: 1, unitPrice: 4_000, discountNaira: 0, store },
     ]);
     expect(await service.referredByAgent('agent1')).toEqual([
       { storeSlug: 'tiles', storeName: 'Tiles', orders: 2, salesNaira: 15_000 },

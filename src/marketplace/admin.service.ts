@@ -133,6 +133,7 @@ export class MarketplaceAdminService {
           select: {
             unitPrice: true,
             quantity: true,
+            discountNaira: true,
             commissionNaira: true,
             vendorNetNaira: true,
             payoutStatus: true,
@@ -145,7 +146,10 @@ export class MarketplaceAdminService {
         }),
       ]);
 
-    const gmv = paidItems.reduce((s, i) => s + i.unitPrice * i.quantity, 0);
+    const gmv = paidItems.reduce(
+      (s, i) => s + i.unitPrice * i.quantity - i.discountNaira,
+      0,
+    );
     const commission = paidItems.reduce((s, i) => s + i.commissionNaira, 0);
     const owedPayouts = paidItems
       .filter((i) => i.payoutStatus === 'OWED')

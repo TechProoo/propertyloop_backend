@@ -34,6 +34,13 @@ export class UpsertStoreDto {
 
   @IsArray() @IsOptional() @IsString({ each: true }) deliveryAreas?: string[];
 
+  // The seller's delivery price per order (0 = free), and the order size that
+  // gets free delivery. null turns that offer off.
+  @IsInt() @Min(0) @Max(5_000_000) @IsOptional() deliveryFeeNaira?: number;
+  @IsInt() @Min(1) @Max(1_000_000_000) @IsOptional() freeDeliveryFrom?:
+    | number
+    | null;
+
   // JSON blobs shaped by the storefront UI. Validated loosely here; the service
   // trusts the vendor for presentation-only data.
   @IsOptional() policies?: unknown;

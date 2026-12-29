@@ -9,14 +9,22 @@ import { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { PaystackService } from '../payments/paystack.service';
 import { PaymentsService } from '../payments/payments.service';
-import { CreateMarketplaceOrderDto } from './dto/create-order.dto';
+import { NotificationsService } from '../notifications/notifications.service';
+import { NotificationType } from '../notifications/notification-types';
+import { MailService } from '../mail/mail.service';
+import { sendPlainEmail } from '../mail/plain-email';
+import {
+  CreateMarketplaceOrderDto,
+  CreateMarketplaceOrderItemDto,
+  QuoteMarketplaceOrderDto,
+} from './dto/create-order.dto';
 import {
   commissionFor,
   deliveryFeeFor,
   paystackFeeFor,
+  percentOffFor,
   platformFeeFor,
   resolveCommissionPct,
-  shareDeliveryFee,
 } from './marketplace.constants';
 import type { CurrentUserData } from '../auth/decorators/current-user.decorator';
 
@@ -27,7 +35,149 @@ export class MarketplaceOrdersService {
     private readonly paystack: PaystackService,
     private readonly payments: PaymentsService,
     private readonly config: ConfigService,
+    private readonly notifications: NotificationsService,
+    private readonly mail: MailService,
   ) {}
+
+  /** What a cart costs right now, store by store. Orders use the same sums. */
+  async quote(dto: QuoteMarketplaceOrderDto) {
+    const cart = await this.priceCart(dto.items, dto.discountCode);
+    return {
+      subtotal: cart.subtotal,
+      discountNaira: cart.discountNaira,
+      deliveryFee: cart.deliveryFee,
+      platformFee: cart.platformFee,
+      total: cart.total,
+      stores: cart.stores,
+    };
+  }
+
+  /**
+   * Price a cart from the database: each line's discount and commission, each
+   * store's own delivery fee, and what every vendor is due.
+   */
+  private async priceCart(
+    items: CreateMarketplaceOrderItemDto[],
+    discountCode?: string,
+  ) {
+    // One product per id — collapse duplicate lines the client may have sent.
+    const quantities = new Map<string, number>();
+    const optionsById = new Map<string, Record<string, string> | undefined>();
+    for (const item of items) {
+      quantities.set(
+        item.productId,
+        (quantities.get(item.productId) ?? 0) + item.quantity,
+      );
+      if (item.options) optionsById.set(item.productId, item.options);
+    }
+
+    const productIds = [...quantities.keys()];
+    const products = await this.prisma.marketplaceProduct.findMany({
+      where: { id: { in: productIds }, active: true },
+      include: { store: true },
+    });
+    if (products.length !== productIds.length) {
+      throw new BadRequestException(
+        'One or more items are no longer available.',
+      );
+    }
+    for (const p of products) {
+      if (!p.inStock || !p.store.active || p.stockQty === 0) {
+        throw new BadRequestException(`"${p.name}" is out of stock.`);
+      }
+      if (p.stockQty !== null && quantities.get(p.id)! > p.stockQty) {
+        throw new BadRequestException(
+          `Only ${p.stockQty} of "${p.name}" left. Please lower the quantity.`,
+        );
+      }
+    }
+
+    // Each vendor's Paystack subaccount, if they have set one up. When present,
+    // their share is split to them at checkout (immediate payout); when absent,
+    // the share stays with PropertyLoop and is recorded as owed for manual
+    // settlement. Looked up once, keyed by the store owner.
+    const vendorIds = [...new Set(products.map((p) => p.store.ownerUserId))];
+    const bankAccounts = await this.prisma.vendorBankAccount.findMany({
+      where: { vendorUserId: { in: vendorIds } },
+      select: { vendorUserId: true, paystackSubaccountCode: true },
+    });
+    const subaccountByVendor = new Map(
+      bankAccounts.map((b) => [b.vendorUserId, b.paystackSubaccountCode]),
+    );
+
+    const lines = products.map((p) => {
+      const quantity = quantities.get(p.id)!;
+      const lineTotal = p.priceNaira * quantity;
+      // The store's own code, so the vendor bears it, and commission is taken
+      // on what the buyer really pays.
+      const discountNaira = Math.round(
+        (lineTotal * percentOffFor(p.store.promo, discountCode)) / 100,
+      );
+      const commissionPct = resolveCommissionPct(
+        p.store.category,
+        p.store.commissionPctOverride,
+      );
+      const commissionNaira = commissionFor(
+        lineTotal - discountNaira,
+        commissionPct,
+      );
+      return {
+        productId: p.id,
+        storeId: p.storeId,
+        name: p.name,
+        image: p.coverImage,
+        storeName: p.store.name,
+        category: p.category,
+        vendorUserId: p.store.ownerUserId,
+        unitPrice: p.priceNaira,
+        quantity,
+        options: optionsById.get(p.id) ?? undefined,
+        discountNaira,
+        commissionPct,
+        commissionNaira,
+        // The store's delivery fee is added to its first line below.
+        deliveryShareNaira: 0,
+        vendorNetNaira: lineTotal - discountNaira - commissionNaira,
+        // Which subaccount this line's share will settle to, if any. payoutStatus
+        // is resolved from this when the order is confirmed paid.
+        paystackSubaccount:
+          subaccountByVendor.get(p.store.ownerUserId) ?? (null as string | null),
+      };
+    });
+
+    // Each store delivers its own items, so it charges its own fee and keeps
+    // all of it, free of commission.
+    const storesById = new Map(products.map((p) => [p.storeId, p.store]));
+    const stores = [...storesById].map(([storeId, store]) => {
+      const own = lines.filter((l) => l.storeId === storeId);
+      const subtotal = own.reduce((s, l) => s + l.unitPrice * l.quantity, 0);
+      const deliveryFee = deliveryFeeFor(store, subtotal);
+      own[0].deliveryShareNaira = deliveryFee;
+      own[0].vendorNetNaira += deliveryFee;
+      return {
+        storeSlug: store.slug,
+        storeName: store.name,
+        subtotal,
+        discountNaira: own.reduce((s, l) => s + l.discountNaira, 0),
+        deliveryFee,
+        freeDeliveryFrom: store.freeDeliveryFrom,
+      };
+    });
+
+    const subtotal = stores.reduce((s, x) => s + x.subtotal, 0);
+    const discountNaira = stores.reduce((s, x) => s + x.discountNaira, 0);
+    const deliveryFee = stores.reduce((s, x) => s + x.deliveryFee, 0);
+    const platformFee = platformFeeFor(subtotal - discountNaira);
+    return {
+      lines,
+      stores,
+      subtotal,
+      discountNaira,
+      deliveryFee,
+      platformFee,
+      total: subtotal - discountNaira + deliveryFee + platformFee,
+    };
+  }
 
   /**
    * Create a PENDING order from server-trusted prices and open a Paystack
@@ -43,105 +193,24 @@ export class MarketplaceOrdersService {
       throw new BadRequestException('Your cart is empty.');
     }
 
-    // One product per id — collapse duplicate lines the client may have sent.
-    const quantities = new Map<string, number>();
-    const optionsById = new Map<string, Record<string, string> | undefined>();
-    for (const item of dto.items) {
-      quantities.set(
-        item.productId,
-        (quantities.get(item.productId) ?? 0) + item.quantity,
-      );
-      if (item.options) optionsById.set(item.productId, item.options);
-    }
-    const agentByProduct = await this.agentsBehind(dto, user?.id);
-
-    const productIds = [...quantities.keys()];
-    const products = await this.prisma.marketplaceProduct.findMany({
-      where: { id: { in: productIds }, active: true },
-      include: { store: true },
-    });
-
-    if (products.length !== productIds.length) {
+    const cart = await this.priceCart(dto.items, dto.discountCode);
+    const { subtotal, discountNaira, deliveryFee, platformFee, total } = cart;
+    if (dto.discountCode?.trim() && !discountNaira) {
       throw new BadRequestException(
-        'One or more items are no longer available.',
+        'That code does not work for anything in your cart.',
+      );
+    }
+    if (dto.expectedTotal !== undefined && dto.expectedTotal !== total) {
+      throw new BadRequestException(
+        `The total is now ₦${total.toLocaleString('en-NG')}. Please check your order and try again.`,
       );
     }
 
-    const soldOut = products.find((p) => !p.inStock || !p.store.active);
-    if (soldOut) {
-      throw new BadRequestException(`"${soldOut.name}" is out of stock.`);
-    }
-
-    // Each vendor's Paystack subaccount, if they have set one up. When present,
-    // their share is split to them at checkout (immediate payout); when absent,
-    // the share stays with PropertyLoop and is recorded as owed for manual
-    // settlement. Looked up once, keyed by the store owner.
-    const vendorIds = [...new Set(products.map((p) => p.store.ownerUserId))];
-    const bankAccounts = await this.prisma.vendorBankAccount.findMany({
-      where: { vendorUserId: { in: vendorIds } },
-      select: { vendorUserId: true, paystackSubaccountCode: true },
-    });
-    const subaccountByVendor = new Map<string, string>();
-    for (const b of bankAccounts) {
-      if (b.paystackSubaccountCode) {
-        subaccountByVendor.set(b.vendorUserId, b.paystackSubaccountCode);
-      }
-    }
-
-    // Build order items with per-line commission snapshots. The commission rate
-    // is resolved from the product's category (a negotiated per-store override
-    // wins), so one cart can carry several rates.
-    const itemsData = products.map((p) => {
-      const quantity = quantities.get(p.id)!;
-      const lineTotal = p.priceNaira * quantity;
-      const commissionPct = resolveCommissionPct(
-        p.category,
-        p.store.commissionPctOverride,
-      );
-      const commissionNaira = commissionFor(lineTotal, commissionPct);
-      const subaccount = subaccountByVendor.get(p.store.ownerUserId) ?? null;
-      return {
-        productId: p.id,
-        storeId: p.storeId,
-        name: p.name,
-        image: p.coverImage,
-        storeName: p.store.name,
-        category: p.category,
-        vendorUserId: p.store.ownerUserId,
-        unitPrice: p.priceNaira,
-        quantity,
-        options: optionsById.get(p.id) ?? undefined,
-        commissionPct,
-        commissionNaira,
-        // The store's share of the delivery fee is added below.
-        deliveryShareNaira: 0,
-        vendorNetNaira: lineTotal - commissionNaira,
-        // Which subaccount this line's share will settle to, if any. payoutStatus
-        // is resolved from this when the order is confirmed paid.
-        paystackSubaccount: subaccount,
-        referredByUserId: agentByProduct.get(p.id) ?? null,
-      };
-    });
-
-    const subtotal = itemsData.reduce(
-      (sum, it) => sum + it.unitPrice * it.quantity,
-      0,
-    );
-    const deliveryFee = deliveryFeeFor(subtotal);
-    const platformFee = platformFeeFor(subtotal);
-    const total = subtotal + deliveryFee + platformFee;
-
-    // Vendors deliver, so the delivery fee is theirs, free of commission. Each
-    // store's share sits on its first line and is part of that line's net.
-    const deliveryShares = shareDeliveryFee(
-      deliveryFee,
-      itemsData.map((it) => it.storeId),
-    );
-    for (const [storeId, share] of deliveryShares) {
-      const line = itemsData.find((it) => it.storeId === storeId)!;
-      line.deliveryShareNaira = share;
-      line.vendorNetNaira += share;
-    }
+    const agentByProduct = await this.agentsBehind(dto, user?.id);
+    const itemsData = cart.lines.map((l) => ({
+      ...l,
+      referredByUserId: agentByProduct.get(l.productId) ?? null,
+    }));
 
     // On a very small order our cut can be less than Paystack's fee. Don't
     // split those: the vendor's full share is recorded as owed instead.
@@ -195,6 +264,10 @@ export class MarketplaceOrdersService {
         state: dto.state.trim(),
         notes: dto.notes?.trim() || null,
         subtotal,
+        discountNaira,
+        discountCode: discountNaira
+          ? dto.discountCode!.trim().toUpperCase()
+          : null,
         deliveryFee,
         platformFee,
         total,
@@ -252,7 +325,7 @@ export class MarketplaceOrdersService {
     await this.payments.handleMarketplaceChargeSuccess(reference);
     const order = await this.prisma.marketplaceOrder.findUnique({
       where: { paystackRef: reference },
-      include: { items: true },
+      include: { items: { include: { review: true } } },
     });
     if (!order) throw new NotFoundException('Order not found');
     // Guests can read their own order by reference (it is unguessable); signed-in
@@ -271,7 +344,7 @@ export class MarketplaceOrdersService {
         orderBy: { createdAt: 'desc' },
         skip,
         take: limit,
-        include: { items: true },
+        include: { items: { include: { review: true } } },
       }),
       this.prisma.marketplaceOrder.count({ where: { buyerUserId: userId } }),
     ]);
@@ -310,12 +383,87 @@ export class MarketplaceOrdersService {
       this.prisma.marketplaceOrder.count({ where }),
     ]);
     return {
-      items: orders.map((o) => this.serialize(o)),
+      items: orders.map((o) => ({
+        ...this.serialize(o),
+        // This vendor's own money and delivery, not the whole order's.
+        yourShareNaira: o.items.reduce((s, i) => s + i.vendorNetNaira, 0),
+        yourDeliveryNaira: o.items.reduce((s, i) => s + i.deliveryShareNaira, 0),
+        delivered: o.items.every((i) => i.deliveredAt),
+      })),
       total,
       page,
       limit,
       pages: Math.ceil(total / limit),
     };
+  }
+
+  /**
+   * The vendor says their part of an order has reached the buyer. The order is
+   * FULFILLED once every store in it has. The buyer is told, so a wrong claim
+   * can be reported, and can now rate what they bought.
+   */
+  async markDelivered(vendorUserId: string, orderId: string) {
+    const order = await this.prisma.marketplaceOrder.findFirst({
+      where: { id: orderId, items: { some: { vendorUserId } } },
+      include: { items: { where: { vendorUserId } } },
+    });
+    if (!order) throw new NotFoundException('Order not found');
+    if (order.status === 'DISPUTED') {
+      throw new BadRequestException(
+        'The buyer reported a problem with this order. Our team is reviewing it.',
+      );
+    }
+    if (order.status !== 'PAID' && order.status !== 'FULFILLED') {
+      throw new BadRequestException('Only a paid order can be delivered.');
+    }
+
+    const marked = await this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.marketplaceOrderItem.updateMany({
+        where: { orderId, vendorUserId, deliveredAt: null },
+        data: { deliveredAt: new Date() },
+      });
+      if (!count) return false; // already marked
+      await tx.marketplaceStore.updateMany({
+        where: { id: { in: [...new Set(order.items.map((i) => i.storeId))] } },
+        data: { ordersFulfilled: { increment: 1 } },
+      });
+      const waiting = await tx.marketplaceOrderItem.count({
+        where: { orderId, deliveredAt: null },
+      });
+      if (!waiting) {
+        await tx.marketplaceOrder.updateMany({
+          where: { id: orderId, status: 'PAID' },
+          data: { status: 'FULFILLED' },
+        });
+      }
+      return true;
+    });
+
+    if (marked) {
+      const store = order.items[0].storeName;
+      if (order.buyerUserId) {
+        void this.notifications.notify({
+          userId: order.buyerUserId,
+          type: NotificationType.MARKETPLACE_ORDER_DELIVERED,
+          title: 'Order delivered',
+          body: `${store} marked order ${order.orderNumber} as delivered. Rate it, or report a problem if it has not reached you.`,
+          data: { orderId, orderNumber: order.orderNumber },
+        });
+      }
+      const site =
+        this.config.get<string>('FRONTEND_URL') || 'https://propertyloop.ng';
+      sendPlainEmail(
+        this.mail,
+        order.buyerEmail,
+        `Your order from ${store} was delivered`,
+        [
+          `Hi ${order.buyerName.split(' ')[0]},`,
+          `${store} marked your order ${order.orderNumber} as delivered.`,
+          `You can rate what you bought, or report a problem if it has not reached you, on your order page: ${site}/marketplace/order/${order.orderNumber}`,
+        ],
+      );
+    }
+    return { delivered: true };
   }
 
   /** What the vendor has earned across paid marketplace orders. */
@@ -330,11 +478,16 @@ export class MarketplaceOrdersService {
         vendorNetNaira: true,
         commissionNaira: true,
         deliveryShareNaira: true,
+        discountNaira: true,
         quantity: true,
         unitPrice: true,
       },
     });
-    const gross = rows.reduce((s, r) => s + r.unitPrice * r.quantity, 0);
+    // What buyers paid for the goods, after any discount code.
+    const gross = rows.reduce(
+      (s, r) => s + r.unitPrice * r.quantity - r.discountNaira,
+      0,
+    );
     const commission = rows.reduce((s, r) => s + r.commissionNaira, 0);
     const delivery = rows.reduce((s, r) => s + r.deliveryShareNaira, 0);
     const net = rows.reduce((s, r) => s + r.vendorNetNaira, 0);
@@ -361,6 +514,7 @@ export class MarketplaceOrdersService {
         orderId: true,
         quantity: true,
         unitPrice: true,
+        discountNaira: true,
         store: { select: { slug: true, name: true } },
       },
     });
@@ -375,7 +529,7 @@ export class MarketplaceOrdersService {
         salesNaira: 0,
       };
       s.orders.add(r.orderId);
-      s.salesNaira += r.unitPrice * r.quantity;
+      s.salesNaira += r.unitPrice * r.quantity - r.discountNaira;
       byStore.set(r.store.slug, s);
     }
     return [...byStore].map(([storeSlug, s]) => ({
@@ -436,6 +590,8 @@ export class MarketplaceOrdersService {
       state: order.state,
       notes: order.notes ?? undefined,
       subtotal: order.subtotal,
+      discountNaira: order.discountNaira,
+      discountCode: order.discountCode ?? undefined,
       deliveryFee: order.deliveryFee,
       platformFee: order.platformFee,
       total: order.total,
@@ -452,6 +608,9 @@ export class MarketplaceOrdersService {
             quantity: it.quantity,
             options: it.options ?? undefined,
             lineTotal: it.unitPrice * it.quantity,
+            deliveredAt: it.deliveredAt ?? undefined,
+            // The buyer's own rating, on their view of the order.
+            yourRating: it.review?.rating ?? undefined,
             // Loaded for the vendor's own order list only.
             recommendedBy: it.referredBy?.name ?? undefined,
           }))
