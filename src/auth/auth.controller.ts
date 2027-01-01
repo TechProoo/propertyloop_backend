@@ -232,6 +232,14 @@ export class AuthController {
     return this.authService.resendVerificationByEmail(body?.email ?? '');
   }
 
+  @UseGuards(JwtAuthGuard)
+  @Throttle({ default: { ttl: 60000, limit: 3 } })
+  @Post('agent-access-email')
+  @HttpCode(HttpStatus.OK)
+  resendAgentAccessEmail(@CurrentUser() user: CurrentUserData) {
+    return this.authService.resendAgentAccessEmail(user.id);
+  }
+
   // ─── Sessions / active devices ────────────────────────────────────────────
 
   @UseGuards(JwtAuthGuard)

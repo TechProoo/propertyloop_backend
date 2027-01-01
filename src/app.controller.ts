@@ -1,4 +1,5 @@
-import { Controller, Get } from '@nestjs/common';
+import { Controller, Get, Header } from '@nestjs/common';
+import { SkipThrottle } from '@nestjs/throttler';
 import { AppService } from './app.service';
 
 @Controller()
@@ -8,5 +9,13 @@ export class AppController {
   @Get()
   getHello(): string {
     return this.appService.getHello();
+  }
+
+  /** The oldest iPhone build that may still be used. 0 means every build. */
+  @SkipThrottle()
+  @Get('app/minimum-build')
+  @Header('Cache-Control', 'no-store')
+  getMinimumBuild(): { ios: number } {
+    return this.appService.getMinimumBuild();
   }
 }

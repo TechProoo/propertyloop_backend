@@ -204,9 +204,7 @@ export class AuthService {
             data: { referredUserId: user.id },
           },
         })
-        .catch((err) =>
-          console.error('Referral notification failed:', err),
-        );
+        .catch((err) => console.error('Referral notification failed:', err));
     }
 
     // Issue email verification token (fire-and-forget email)
@@ -748,9 +746,37 @@ export class AuthService {
     // agent who signed up there finds the page.
     const accessUntil = agentAccessUntil(user.agentProfile);
     if (user.role === Role.AGENT && !(accessUntil && accessUntil > new Date()))
-      this.sendAgentAccessEmail(user.email, user.name);
+      this.sendAgentAccessEmail(user.email, user.name).catch((err) =>
+        console.error('Agent access email failed:', err),
+      );
 
     return { success: true };
+  }
+
+  /**
+   * The same email again, for an agent who lost it or never got one: it first
+   * went out on 29 December 2026, and isn't sent when a paid month runs out.
+   */
+  async resendAgentAccessEmail(userId: string): Promise<{ sent: boolean }> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        email: true,
+        name: true,
+        role: true,
+        emailVerifiedAt: true,
+        agentProfile: { select: agentSubscriptionSelect },
+      },
+    });
+    const accessUntil = agentAccessUntil(user?.agentProfile ?? null);
+    if (
+      user?.role !== Role.AGENT ||
+      !user.emailVerifiedAt ||
+      (accessUntil && accessUntil > new Date())
+    )
+      return { sent: false };
+    await this.sendAgentAccessEmail(user.email, user.name);
+    return { sent: true };
   }
 
   private sendAgentAccessEmail(email: string, name: string) {
@@ -760,19 +786,17 @@ export class AuthService {
     const amount = (AGENT_MONTHLY_AMOUNT_KOBO / 100).toLocaleString('en-NG');
     const body = `Your email is confirmed. The last step is the agent plan: ₦${amount} a month, which you can turn off any time. Once you have paid, your dashboard opens on the website and in the app.`;
 
-    this.mailService
-      .sendEmail({
-        to: email,
-        subject: 'Finish setting up your agent account',
-        text: `Hi ${name},\n\n${body}\n\nSee how it works and finish here: ${link}`,
-        html: this.buildButtonEmailHtml({
-          title: `One step left, ${escapeHtml(name)}`,
-          body,
-          button: 'Finish setting up',
-          link,
-        }),
-      })
-      .catch((err) => console.error('Agent access email failed:', err));
+    return this.mailService.sendEmail({
+      to: email,
+      subject: 'Finish setting up your agent account',
+      text: `Hi ${name},\n\n${body}\n\nSee how it works and finish here: ${link}`,
+      html: this.buildButtonEmailHtml({
+        title: `One step left, ${escapeHtml(name)}`,
+        body,
+        button: 'Finish setting up',
+        link,
+      }),
+    });
   }
 
   // ─────────────────────────────────────────────────────────────────────────
