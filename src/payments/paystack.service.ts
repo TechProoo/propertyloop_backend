@@ -267,6 +267,7 @@ export class PaystackService {
   async initializeSubscriptionTransaction(payload: {
     email: string;
     amount: number; // kobo
+    channels: string[];
     reference: string;
     callback_url: string;
     metadata: Record<string, any>;
@@ -275,10 +276,11 @@ export class PaystackService {
     access_code: string;
     reference: string;
   }> {
+    // No `plan`: Paystack can only renew a card, so the plan is attached after
+    // a card payment instead of here.
     const response = await this.axiosInstance.post('/transaction/initialize', {
       ...payload,
       currency: 'NGN',
-      // No `channels` and no `plan`: a plan would limit the page to cards.
     }, { timeout: 8000 });
     return response.data.data;
   }

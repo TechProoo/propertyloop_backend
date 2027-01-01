@@ -802,7 +802,7 @@ export class AuthService {
       this.configService.get<string>('FRONTEND_URL') || 'http://localhost:5173';
     const link = `${frontendUrl}/agent-access`;
     const amount = (AGENT_MONTHLY_AMOUNT_KOBO / 100).toLocaleString('en-NG');
-    const body = `Your email is confirmed. The last step is the agent plan: ₦${amount} a month, which you can turn off any time. Once you have paid, your dashboard opens on the website and in the app.`;
+    const body = `Your email is confirmed. The last step is the agent plan: ₦${amount} a month, paid by bank transfer. Once you have paid, your dashboard opens on the website and in the app.`;
 
     return this.mailService.sendEmail({
       to: email,

@@ -7,11 +7,10 @@ import {
 /** Promo price: ₦5,000 (was ₦50,000). Must equal the Paystack plan amount. */
 export const AGENT_MONTHLY_AMOUNT_KOBO = 500_000;
 export const AGENT_MONTHLY_PLAN_KEY = 'PAYSTACK_PLAN_AGENT_MONTHLY';
-/**
- * Marks a checkout that takes every Paystack payment method. Paystack can only
- * renew a card, so the plan is attached after a card payment, not at checkout.
- */
-export const ANY_METHOD_CHECKOUT = 'any_method';
+/** Ways to pay for the plan. Add 'card' to take cards again: they renew monthly. */
+export const AGENT_CHECKOUT_CHANNELS = ['bank_transfer'];
+/** Stored on each checkout, so links made for other methods can be replaced. */
+export const AGENT_CHECKOUT_KEY = AGENT_CHECKOUT_CHANNELS.join(',');
 export const ALLOW_UNSUBSCRIBED_AGENT = 'allowUnsubscribedAgent';
 export const AllowUnsubscribedAgent = () =>
   SetMetadata(ALLOW_UNSUBSCRIBED_AGENT, true);

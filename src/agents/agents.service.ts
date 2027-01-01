@@ -25,7 +25,8 @@ import {
   agentAccessUntil,
   AGENT_MONTHLY_AMOUNT_KOBO,
   AGENT_MONTHLY_PLAN_KEY,
-  ANY_METHOD_CHECKOUT,
+  AGENT_CHECKOUT_CHANNELS,
+  AGENT_CHECKOUT_KEY,
 } from './agent-subscription';
 
 @Injectable()
@@ -504,12 +505,12 @@ export class AgentsService {
           return { reference: pending.reference, paymentUrl: null };
         }
         // An abandoned link from before a price change charges the old amount,
-        // and one from before other methods were added only takes cards, so
+        // and one made for other payment methods still offers those, so
         // replace it instead of resuming it.
         const outdated =
           transaction.status === 'abandoned' &&
           (transaction.amount !== AGENT_MONTHLY_AMOUNT_KOBO ||
-            transaction.metadata?.checkout !== ANY_METHOD_CHECKOUT);
+            transaction.metadata?.checkout !== AGENT_CHECKOUT_KEY);
         if (transaction.status !== 'failed' && !outdated) {
           return { reference: pending.reference, paymentUrl: pending.paymentUrl };
         }
@@ -562,6 +563,7 @@ export class AgentsService {
         await this.paystackService.initializeSubscriptionTransaction({
           email: profile.user.email,
           amount: AGENT_MONTHLY_AMOUNT_KOBO,
+          channels: AGENT_CHECKOUT_CHANNELS,
           reference,
           callback_url: callbackUrl,
           metadata: {
@@ -569,7 +571,7 @@ export class AgentsService {
             userId,
             tier: SubscriptionTier.MONTHLY,
             type: 'agent_subscription',
-            checkout: ANY_METHOD_CHECKOUT,
+            checkout: AGENT_CHECKOUT_KEY,
           },
         });
 

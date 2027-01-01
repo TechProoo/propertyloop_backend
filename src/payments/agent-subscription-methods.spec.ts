@@ -8,7 +8,7 @@ const config = {
     key === 'PAYSTACK_PLAN_AGENT_MONTHLY' ? 'PLN_agent' : undefined,
 } as ConfigService;
 
-describe('paying for the agent plan with any method', () => {
+describe('paying for the agent plan', () => {
   const tx = {
     $queryRaw: jest.fn(),
     agentSubscriptionCheckout: { findUnique: jest.fn(), delete: jest.fn() },
@@ -159,20 +159,21 @@ describe('opening the agent checkout', () => {
     metadata: { checkout },
   });
 
-  it('does not tie the page to the plan, which would hide other methods', async () => {
+  it('only offers bank transfer', async () => {
     const { url, paystack } = await open();
     expect(url).toBe('new-link');
     const [sent] = paystack.initializeSubscriptionTransaction.mock.calls[0];
     expect(sent).not.toHaveProperty('plan');
-    expect(sent).not.toHaveProperty('channels');
+    expect(sent.channels).toEqual(['bank_transfer']);
   });
 
-  it('replaces an unused card-only link', async () => {
+  it('replaces an unused link that still offers a card', async () => {
     expect((await open(link())).url).toBe('new-link');
+    expect((await open(link('any_method'))).url).toBe('new-link');
   });
 
   it('reuses a current link, and one with a payment in progress', async () => {
-    expect((await open(link('any_method'))).url).toBe('old-link');
+    expect((await open(link('bank_transfer'))).url).toBe('old-link');
     expect((await open(link(undefined, 'pending'))).url).toBe('old-link');
   });
 });

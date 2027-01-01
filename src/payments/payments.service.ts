@@ -23,7 +23,6 @@ import {
   agentSubscriptionSelect,
   AGENT_MONTHLY_AMOUNT_KOBO,
   AGENT_MONTHLY_PLAN_KEY,
-  ANY_METHOD_CHECKOUT,
 } from '../agents/agent-subscription';
 import { MailService } from '../mail/mail.service';
 import { sendPlainEmail } from '../mail/plain-email';
@@ -1207,8 +1206,9 @@ export class PaymentsService {
     });
 
     // Only the call that recorded the payment gets a date back, so the webhook
-    // and verify-on-return can't both start a renewal.
-    if (accessUntil && meta.checkout === ANY_METHOD_CHECKOUT) {
+    // and verify-on-return can't both start a renewal. Checkouts without the
+    // mark carried the plan, so Paystack already renews them.
+    if (accessUntil && meta.checkout) {
       await this.startCardRenewal(meta.agentProfileId, data, accessUntil);
     }
   }
