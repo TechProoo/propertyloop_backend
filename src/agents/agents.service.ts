@@ -27,6 +27,7 @@ import {
   AGENT_MONTHLY_PLAN_KEY,
   AGENT_CHECKOUT_CHANNELS,
   AGENT_CHECKOUT_KEY,
+  canPayAhead,
 } from './agent-subscription';
 
 @Injectable()
@@ -441,6 +442,7 @@ export class AgentsService {
       renewsAt: profile.subscriptionRenewsAt,
       paystackSubscriptionCode: profile.paystackSubscriptionCode,
       accessUntil: agentAccessUntil(profile),
+      canPayAhead: canPayAhead(profile),
       pendingReference: profile.subscriptionCheckout?.reference ?? null,
       amountKobo: AGENT_MONTHLY_AMOUNT_KOBO,
     };
@@ -494,7 +496,10 @@ export class AgentsService {
       if (!profile.user.emailVerifiedAt) {
         throw new ForbiddenException('Verify your email before starting your subscription.');
       }
-      if ((agentAccessUntil(profile)?.getTime() ?? 0) > Date.now()) {
+      if (
+        (agentAccessUntil(profile)?.getTime() ?? 0) > Date.now() &&
+        !canPayAhead(profile)
+      ) {
         throw new BadRequestException('Your current paid period has not ended.');
       }
 

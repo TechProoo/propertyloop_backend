@@ -40,6 +40,23 @@ export function agentAccessUntil(
   return profile.subscriptionRenewsAt;
 }
 
+/** How long before the end of a paid month an agent is reminded and can pay. */
+export const RENEWAL_WINDOW_MS = 3 * 24 * 60 * 60 * 1000;
+
+/** True when the paid month ends within the window and no card will renew it. */
+export function canPayAhead(
+  profile: Parameters<typeof agentAccessUntil>[0] & {
+    paystackSubscriptionCode: string | null;
+  },
+  now = Date.now(),
+): boolean {
+  const left = (agentAccessUntil(profile)?.getTime() ?? 0) - now;
+  const renewsItself =
+    !!profile.paystackSubscriptionCode &&
+    profile.subscriptionStatus === SubscriptionStatus.ACTIVE;
+  return left > 0 && left <= RENEWAL_WINDOW_MS && !renewsItself;
+}
+
 export function subscriptionRequired() {
   return new HttpException(
     {

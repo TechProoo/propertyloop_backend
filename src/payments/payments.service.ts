@@ -1190,7 +1190,9 @@ export class PaymentsService {
       await tx.$queryRaw`SELECT "id" FROM "AgentProfile" WHERE "id" = ${meta.agentProfileId} FOR UPDATE`;
       const pending = await tx.agentSubscriptionCheckout.findUnique({
         where: { reference: data.reference },
-        include: { agentProfile: { select: { userId: true } } },
+        include: {
+          agentProfile: { select: { userId: true, ...agentSubscriptionSelect } },
+        },
       });
       if (pending?.agentProfileId !== meta.agentProfileId || pending.agentProfile.userId !== meta.userId) return null;
 
@@ -1198,7 +1200,13 @@ export class PaymentsService {
       const until = await this.recordAgentSubscriptionPayment(tx, {
         agentProfileId: pending.agentProfileId,
         reference: data.reference,
-        paidAt,
+        // A month paid for early starts when the current one ends.
+        periodStart: new Date(
+          Math.max(
+            paidAt.getTime(),
+            agentAccessUntil(pending.agentProfile)?.getTime() ?? 0,
+          ),
+        ),
         ...(subCode && { subscriptionCode: subCode }),
       });
       await tx.agentSubscriptionCheckout.delete({ where: { reference: pending.reference } });
@@ -1294,7 +1302,7 @@ export class PaymentsService {
       await this.recordAgentSubscriptionPayment(tx, {
         agentProfileId: profile.id,
         reference: transaction.reference,
-        paidAt,
+        periodStart: paidAt,
         nextPaymentDate: data.subscription.next_payment_date,
         cancelled: profile.subscriptionStatus === SubscriptionStatus.CANCELLED,
       });
@@ -1327,19 +1335,19 @@ export class PaymentsService {
   private async recordAgentSubscriptionPayment(tx: Prisma.TransactionClient, payment: {
     agentProfileId: string;
     reference: string;
-    paidAt: Date;
+    periodStart: Date;
     subscriptionCode?: string;
     nextPaymentDate?: string;
     cancelled?: boolean;
   }): Promise<Date | null> {
-    const { agentProfileId, reference, paidAt, subscriptionCode, nextPaymentDate } = payment;
-    const periodEnd = new Date(paidAt);
+    const { agentProfileId, reference, periodStart, subscriptionCode, nextPaymentDate } = payment;
+    const periodEnd = new Date(periodStart);
     periodEnd.setUTCDate(1);
     periodEnd.setUTCMonth(periodEnd.getUTCMonth() + 1);
     const lastDay = new Date(Date.UTC(periodEnd.getUTCFullYear(), periodEnd.getUTCMonth() + 1, 0));
-    periodEnd.setUTCDate(Math.min(paidAt.getUTCDate(), lastDay.getUTCDate()));
+    periodEnd.setUTCDate(Math.min(periodStart.getUTCDate(), lastDay.getUTCDate()));
     const nextDate = new Date(nextPaymentDate ?? '');
-    const nextChargeDelay = nextDate.getTime() - paidAt.getTime();
+    const nextChargeDelay = nextDate.getTime() - periodStart.getTime();
     const dayMs = 24 * 60 * 60 * 1000;
     const accessUntil = nextChargeDelay >= 27 * dayMs && nextChargeDelay <= 32 * dayMs
       ? nextDate
@@ -1351,7 +1359,7 @@ export class PaymentsService {
         tier: SubscriptionTier.MONTHLY,
         amountKobo: AGENT_MONTHLY_AMOUNT_KOBO,
         paystackRef: reference,
-        billingPeriodStart: paidAt,
+        billingPeriodStart: periodStart,
         billingPeriodEnd: accessUntil,
         status: 'success',
       },

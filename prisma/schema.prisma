@@ -442,6 +442,7 @@ model AgentProfile {
   subscriptionTier         SubscriptionTier?
   subscriptionStatus       SubscriptionStatus?
   subscriptionRenewsAt     DateTime?
+  renewalReminderFor       DateTime? // The period end we last emailed a reminder about
   paystackSubscriptionCode String? // Paystack subscription code for the active sub
   paystackCustomerCode     String? // Paystack customer code
   paystackEmailToken       String? // Required alongside subscription_code to disable a sub via Paystack API
