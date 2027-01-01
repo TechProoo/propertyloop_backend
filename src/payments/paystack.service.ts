@@ -219,7 +219,9 @@ export class PaystackService {
     email_token: string;
     status: string;
   }> {
-    const response = await this.axiosInstance.post('/subscription', payload);
+    const response = await this.axiosInstance.post('/subscription', payload, {
+      timeout: 8000,
+    });
     return {
       subscription_code: response.data.data.subscription_code,
       email_token: response.data.data.email_token,
@@ -264,8 +266,7 @@ export class PaystackService {
 
   async initializeSubscriptionTransaction(payload: {
     email: string;
-    amount: number; // kobo — must match plan amount
-    plan: string; // plan code
+    amount: number; // kobo
     reference: string;
     callback_url: string;
     metadata: Record<string, any>;
@@ -277,7 +278,7 @@ export class PaystackService {
     const response = await this.axiosInstance.post('/transaction/initialize', {
       ...payload,
       currency: 'NGN',
-      channels: ['card'],
+      // No `channels` and no `plan`: a plan would limit the page to cards.
     }, { timeout: 8000 });
     return response.data.data;
   }

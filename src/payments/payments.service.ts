@@ -23,6 +23,7 @@ import {
   agentSubscriptionSelect,
   AGENT_MONTHLY_AMOUNT_KOBO,
   AGENT_MONTHLY_PLAN_KEY,
+  ANY_METHOD_CHECKOUT,
 } from '../agents/agent-subscription';
 import { MailService } from '../mail/mail.service';
 import { sendPlainEmail } from '../mail/plain-email';
@@ -1186,23 +1187,70 @@ export class PaymentsService {
     const paidAt = new Date(data.paid_at ?? data.paidAt ?? '');
     if (!Number.isFinite(paidAt.getTime())) return;
 
-    await this.prisma.$transaction(async (tx) => {
+    const accessUntil = await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT "id" FROM "AgentProfile" WHERE "id" = ${meta.agentProfileId} FOR UPDATE`;
       const pending = await tx.agentSubscriptionCheckout.findUnique({
         where: { reference: data.reference },
         include: { agentProfile: { select: { userId: true } } },
       });
-      if (pending?.agentProfileId !== meta.agentProfileId || pending.agentProfile.userId !== meta.userId) return;
+      if (pending?.agentProfileId !== meta.agentProfileId || pending.agentProfile.userId !== meta.userId) return null;
 
       const subCode = data.subscription?.subscription_code ?? data.subscription_code;
-      await this.recordAgentSubscriptionPayment(tx, {
+      const until = await this.recordAgentSubscriptionPayment(tx, {
         agentProfileId: pending.agentProfileId,
         reference: data.reference,
         paidAt,
         ...(subCode && { subscriptionCode: subCode }),
       });
       await tx.agentSubscriptionCheckout.delete({ where: { reference: pending.reference } });
+      return until;
     });
+
+    // Only the call that recorded the payment gets a date back, so the webhook
+    // and verify-on-return can't both start a renewal.
+    if (accessUntil && meta.checkout === ANY_METHOD_CHECKOUT) {
+      await this.startCardRenewal(meta.agentProfileId, data, accessUntil);
+    }
+  }
+
+  /**
+   * Renews the plan from the card just used, starting when the paid month ends.
+   * Other methods can't be charged again, so those agents pay monthly themselves.
+   * A failure leaves the paid month in place, only without automatic renewal.
+   */
+  private async startCardRenewal(agentProfileId: string, data: any, accessUntil: Date) {
+    const plan = this.configService.get<string>(AGENT_MONTHLY_PLAN_KEY);
+    const authorization = data.authorization;
+    const customer = data.customer?.customer_code;
+    if (
+      !plan ||
+      !customer ||
+      authorization?.channel !== 'card' ||
+      authorization.reusable !== true ||
+      !authorization.authorization_code
+    ) return;
+
+    try {
+      const subscription = await this.paystackService.createSubscription({
+        customer,
+        plan,
+        authorization: authorization.authorization_code,
+        start_date: accessUntil.toISOString(),
+      });
+      await this.prisma.agentProfile.updateMany({
+        where: { id: agentProfileId },
+        data: {
+          paystackSubscriptionCode: subscription.subscription_code,
+          paystackCustomerCode: customer,
+          paystackEmailToken: subscription.email_token ?? null,
+        },
+      });
+    } catch (error: any) {
+      console.error(
+        `Could not start card renewal for agent ${agentProfileId} (${data.reference}):`,
+        error.response?.data?.message ?? error.message,
+      );
+    }
   }
 
   async verifySubscriptionPayment(userId: string, reference: string) {
@@ -1283,7 +1331,7 @@ export class PaymentsService {
     subscriptionCode?: string;
     nextPaymentDate?: string;
     cancelled?: boolean;
-  }) {
+  }): Promise<Date | null> {
     const { agentProfileId, reference, paidAt, subscriptionCode, nextPaymentDate } = payment;
     const periodEnd = new Date(paidAt);
     periodEnd.setUTCDate(1);
@@ -1309,7 +1357,7 @@ export class PaymentsService {
       },
       skipDuplicates: true,
     });
-    if (!count) return;
+    if (!count) return null;
 
     await tx.agentProfile.updateMany({
       where: {
@@ -1323,5 +1371,6 @@ export class PaymentsService {
         ...(subscriptionCode && { paystackSubscriptionCode: subscriptionCode }),
       },
     });
+    return accessUntil;
   }
 }
