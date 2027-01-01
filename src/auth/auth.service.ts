@@ -720,7 +720,14 @@ export class AuthService {
       // window is treated as genuinely stale, same as before.
       const usedAgoMs = Date.now() - token.usedAt.getTime();
       if (usedAgoMs <= this.verifyEmailReuseGraceMs) {
-        return { success: true };
+        const owner = await this.prisma.user.findUnique({
+          where: { id: token.userId },
+          select: {
+            role: true,
+            agentProfile: { select: agentSubscriptionSelect },
+          },
+        });
+        return { success: true, needsPlan: !!owner && this.needsPlan(owner) };
       }
       throw new BadRequestException('Invalid or expired verification link');
     }
@@ -744,13 +751,24 @@ export class AuthService {
 
     // The iPhone app may not say where or how to pay, so this email is how an
     // agent who signed up there finds the page.
-    const accessUntil = agentAccessUntil(user.agentProfile);
-    if (user.role === Role.AGENT && !(accessUntil && accessUntil > new Date()))
+    const needsPlan = this.needsPlan(user);
+    if (needsPlan)
       this.sendAgentAccessEmail(user.email, user.name).catch((err) =>
         console.error('Agent access email failed:', err),
       );
 
-    return { success: true };
+    // The website sends an agent who still has to pay to the payment page.
+    return { success: true, needsPlan };
+  }
+
+  private needsPlan(user: {
+    role: Role;
+    agentProfile: Parameters<typeof agentAccessUntil>[0];
+  }): boolean {
+    const accessUntil = agentAccessUntil(user.agentProfile);
+    return (
+      user.role === Role.AGENT && !(accessUntil && accessUntil > new Date())
+    );
   }
 
   /**

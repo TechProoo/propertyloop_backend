@@ -26,7 +26,11 @@ describe('email an agent gets after confirming their address', () => {
       { get: () => 'https://propertyloop.ng' } as any,
       { sendEmail: async (mail: any) => void sent.push(mail) } as any,
     );
-    expect(await service.verifyEmail('raw')).toEqual({ success: true });
+    // The website goes to the payment page exactly when this email is sent.
+    expect(await service.verifyEmail('raw')).toEqual({
+      success: true,
+      needsPlan: sent.length > 0,
+    });
     return sent;
   }
 

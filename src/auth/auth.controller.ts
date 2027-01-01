@@ -78,7 +78,11 @@ function refreshCookieOptions(req?: Request) {
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
-  @Throttle({ default: { ttl: 60000, limit: 5 } })
+  // The website sends sign-up, sign-in, refresh and sign-out through its own
+  // Netlify site so Safari keeps the cookie. Everyone then arrives from a few
+  // Netlify addresses, so a low per-IP limit would turn real people away on a
+  // busy day.
+  @Throttle({ default: { ttl: 60000, limit: 60 } })
   @Post('signup')
   async signup(
     @Body() dto: SignupDto,
