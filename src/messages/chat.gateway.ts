@@ -77,8 +77,8 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         return;
       }
       if (user.role === Role.AGENT && !(await this.checkAgentAccess(client, payload.sub))) return;
-      // The website and new Android app say they can take the payment. The
-      // iPhone app and older apps don't, and stay as they were.
+      // The website and apps with a screen for it say so. Older apps don't, and
+      // stay as they were.
       if (client.handshake?.query?.membership === '1' && needsMembership(user)) {
         const left =
           (user.membership?.paidUntil?.getTime() ?? 0) - Date.now();

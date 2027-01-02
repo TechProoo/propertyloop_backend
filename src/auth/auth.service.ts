@@ -28,7 +28,11 @@ import {
 } from './dto/forgot-password.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { allocateUniqueReferralCode } from '../common/referral';
-import { membershipSelect, needsMembership } from '../membership/membership';
+import {
+  MEMBERSHIP_AMOUNT_KOBO,
+  membershipSelect,
+  needsMembership,
+} from '../membership/membership';
 
 interface SessionMeta {
   userAgent?: string;
@@ -760,19 +764,20 @@ export class AuthService {
       }),
     ]);
 
-    // The iPhone app may not say where or how to pay, so this email is how an
-    // agent who signed up there finds the page.
+    // The iPhone app may not say where or how to pay, so this email is how
+    // someone who signed up there finds the page.
     const needsPlan = this.needsPlan(user);
-    if (needsPlan)
-      this.sendAgentAccessEmail(user.email, user.name).catch((err) =>
-        console.error('Agent access email failed:', err),
+    const owesMembership = this.owesMembership(user);
+    if (needsPlan || owesMembership)
+      this.sendAccessEmail(user).catch((err) =>
+        console.error('Access email failed:', err),
       );
 
     // The website sends people who still have to pay to their payment page.
     return {
       success: true,
       needsPlan,
-      needsMembership: this.owesMembership(user),
+      needsMembership: owesMembership,
     };
   }
 
@@ -798,10 +803,11 @@ export class AuthService {
   }
 
   /**
-   * The same email again, for an agent who lost it or never got one: it first
-   * went out on 29 December 2026, and isn't sent when a paid month runs out.
+   * The same email again, for someone who lost it or never got one. Accounts
+   * from before the payments started weren't sent it, and it isn't sent when a
+   * paid month runs out.
    */
-  async resendAgentAccessEmail(userId: string): Promise<{ sent: boolean }> {
+  async resendAccessEmail(userId: string): Promise<{ sent: boolean }> {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       select: {
@@ -810,29 +816,44 @@ export class AuthService {
         role: true,
         emailVerifiedAt: true,
         agentProfile: { select: agentSubscriptionSelect },
+        ...membershipSelect,
       },
     });
-    const accessUntil = agentAccessUntil(user?.agentProfile ?? null);
     if (
-      user?.role !== Role.AGENT ||
-      !user.emailVerifiedAt ||
-      (accessUntil && accessUntil > new Date())
+      !user?.emailVerifiedAt ||
+      !(this.needsPlan(user) || this.owesMembership(user))
     )
       return { sent: false };
-    await this.sendAgentAccessEmail(user.email, user.name);
+    await this.sendAccessEmail(user);
     return { sent: true };
   }
 
-  private sendAgentAccessEmail(email: string, name: string) {
+  private sendAccessEmail({
+    email,
+    name,
+    role,
+  }: {
+    email: string;
+    name: string;
+    role: Role;
+  }) {
     const frontendUrl =
       this.configService.get<string>('FRONTEND_URL') || 'http://localhost:5173';
-    const link = `${frontendUrl}/agent-access`;
-    const amount = (AGENT_MONTHLY_AMOUNT_KOBO / 100).toLocaleString('en-NG');
-    const body = `Your email is confirmed. The last step is the agent plan: ₦${amount} a month, paid by bank transfer. Once you have paid, your dashboard opens on the website and in the app.`;
+    const agent = role === Role.AGENT;
+    const link = `${frontendUrl}/${agent ? 'agent-access' : 'membership'}`;
+    const amount = (
+      (agent ? AGENT_MONTHLY_AMOUNT_KOBO : MEMBERSHIP_AMOUNT_KOBO) / 100
+    ).toLocaleString('en-NG');
+    const opens = agent
+      ? 'your dashboard opens'
+      : role === Role.VENDOR
+        ? 'you can open your store'
+        : 'your account opens';
+    const body = `Your email is confirmed. The last step is the ${agent ? 'agent' : 'monthly'} plan: ₦${amount} a month, paid by bank transfer. Once you have paid, ${opens} on the website and in the app.`;
 
     return this.mailService.sendEmail({
       to: email,
-      subject: 'Finish setting up your agent account',
+      subject: `Finish setting up your ${agent ? 'agent ' : ''}account`,
       text: `Hi ${name},\n\n${body}\n\nSee how it works and finish here: ${link}`,
       html: buttonEmailHtml({
         title: `One step left, ${escapeHtml(name)}`,

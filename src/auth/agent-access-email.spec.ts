@@ -1,6 +1,6 @@
 import { AuthService } from './auth.service';
 
-describe('email an agent gets after confirming their address', () => {
+describe('email people get after confirming their address', () => {
   const later = new Date(Date.now() + 86_400_000);
 
   async function confirm(user: object) {
@@ -29,10 +29,8 @@ describe('email an agent gets after confirming their address', () => {
     // The website goes to the payment page exactly when this email is sent.
     expect(await service.verifyEmail('raw')).toEqual({
       success: true,
-      needsPlan: sent.length > 0,
-      // Buyers and sellers pay on their own page and get no email: they may
-      // have joined in the iPhone app, which doesn't charge them.
-      needsMembership: (user as any).role !== 'AGENT',
+      needsPlan: sent.length > 0 && (user as any).role === 'AGENT',
+      needsMembership: sent.length > 0 && (user as any).role !== 'AGENT',
     });
     return sent;
   }
@@ -59,9 +57,21 @@ describe('email an agent gets after confirming their address', () => {
     ).toHaveLength(1);
   });
 
+  it('sends buyers and sellers to their own page', async () => {
+    const [buyer] = await confirm({ role: 'BUYER' });
+    expect(buyer.html).toContain('href="https://propertyloop.ng/membership"');
+    expect(buyer.subject).toBe('Finish setting up your account');
+    expect(buyer.text).toContain('₦5,000');
+    const [seller] = await confirm({ role: 'VENDOR' });
+    expect(seller.text).toContain('open your store');
+  });
+
   it('leaves everyone else alone', async () => {
-    expect(await confirm({ role: 'BUYER' })).toHaveLength(0);
-    expect(await confirm({ role: 'VENDOR' })).toHaveLength(0);
+    const membership = { paidUntil: later };
+    expect(await confirm({ role: 'BUYER', membership })).toHaveLength(0);
+    expect(
+      await confirm({ role: 'BUYER', staffProfile: { active: true } }),
+    ).toHaveLength(0);
     expect(
       await confirm({ role: 'AGENT', agentProfile: plan(later) }),
     ).toHaveLength(0);
@@ -87,7 +97,7 @@ describe('email an agent gets after confirming their address', () => {
         { get: () => 'https://propertyloop.ng' } as any,
         { sendEmail: async (mail: any) => void sent.push(mail) } as any,
       );
-      const { sent: said } = await service.resendAgentAccessEmail('u1');
+      const { sent: said } = await service.resendAccessEmail('u1');
       expect(said).toBe(sent.length === 1);
       return sent;
     }
@@ -100,8 +110,16 @@ describe('email an agent gets after confirming their address', () => {
       );
     });
 
+    it('writes to an unpaid buyer', async () => {
+      const [mail] = await again({ role: 'BUYER' });
+      expect(mail.html).toContain('/membership"');
+    });
+
     it('stays quiet for anyone it is not for', async () => {
-      expect(await again({ role: 'BUYER' })).toHaveLength(0);
+      expect(await again({ role: 'ADMIN' })).toHaveLength(0);
+      expect(
+        await again({ role: 'BUYER', membership: { paidUntil: later } }),
+      ).toHaveLength(0);
       expect(await again({ emailVerifiedAt: null })).toHaveLength(0);
       expect(await again({ agentProfile: plan(later) })).toHaveLength(0);
     });

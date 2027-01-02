@@ -38,9 +38,9 @@ interface MemberSession {
 /**
  * Whether this request must be turned away until the person pays.
  *
- * Only the website and Android app versions that can take the payment ask for
- * it. The iPhone app can't (App Store rule 3.1.1), and older apps have no
- * screen for it, so neither sends X-Membership and both stay as they were.
+ * The website always asks. Apps say X-Membership once they have a screen for it:
+ * Android takes the payment there, and the iPhone app sends people to their
+ * email without naming it (App Store rule 3.1.1). Older apps stay as they were.
  */
 export function isUnpaidMember(
   session: MemberSession,

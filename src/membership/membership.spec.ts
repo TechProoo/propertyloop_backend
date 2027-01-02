@@ -27,17 +27,17 @@ describe('who pays', () => {
   });
 
   it('ends a month on the last day when the next month is shorter', () => {
-    expect(
-      oneMonthAfter(new Date('2027-01-31T10:00:00Z')).toISOString(),
-    ).toBe('2027-02-28T10:00:00.000Z');
+    expect(oneMonthAfter(new Date('2027-01-31T10:00:00Z')).toISOString()).toBe(
+      '2027-02-28T10:00:00.000Z',
+    );
   });
 });
 
 describe('guards', () => {
   const unpaid = { id: 'u', role: 'BUYER', needsMembership: true };
   const web = {};
-  const iphoneOrOldApp = { 'x-client-platform': 'mobile' };
-  const android = { ...iphoneOrOldApp, 'x-membership': '1' };
+  const oldApp = { 'x-client-platform': 'mobile' };
+  const app = { ...oldApp, 'x-membership': '1' };
   class Routes {
     closed() {}
     @AllowUnpaidMember()
@@ -60,12 +60,12 @@ describe('guards', () => {
     }
   };
 
-  it('stops an unpaid account on the website and new Android app only', () => {
+  it('stops an unpaid account on the website and apps with a screen for it', () => {
     const at = (h: object) =>
       code(() => must.handleRequest(null, unpaid as any, null, ctx(h)));
     expect(at(web)).toBe('MEMBERSHIP_REQUIRED');
-    expect(at(android)).toBe('MEMBERSHIP_REQUIRED');
-    expect(at(iphoneOrOldApp)).toBe('allowed');
+    expect(at(app)).toBe('MEMBERSHIP_REQUIRED');
+    expect(at(oldApp)).toBe('allowed');
   });
 
   it('lets paid accounts and marked routes through', () => {
@@ -83,12 +83,10 @@ describe('guards', () => {
     expect(
       code(() => may.handleRequest(null, unpaid, null, ctx(web, 'POST'))),
     ).toBe('MEMBERSHIP_REQUIRED');
-    expect(may.handleRequest(null, unpaid, null, ctx(web, 'POST', 'open'))).toBe(
-      unpaid,
-    );
-    expect(may.handleRequest(null, unpaid, null, ctx(iphoneOrOldApp))).toBe(
-      unpaid,
-    );
+    expect(
+      may.handleRequest(null, unpaid, null, ctx(web, 'POST', 'open')),
+    ).toBe(unpaid);
+    expect(may.handleRequest(null, unpaid, null, ctx(oldApp))).toBe(unpaid);
   });
 });
 
