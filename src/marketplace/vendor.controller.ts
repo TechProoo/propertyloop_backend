@@ -22,6 +22,7 @@ import { MarketplaceProductsService } from './products.service';
 import { MarketplaceOrdersService } from './orders.service';
 import { UpsertStoreDto } from './dto/upsert-store.dto';
 import { CreateProductDto, UpdateProductDto } from './dto/upsert-product.dto';
+import { AllowUnpaidMember } from '../membership/membership';
 
 /**
  * Everything a vendor does to run their own store. All routes require a signed-in
@@ -39,6 +40,9 @@ export class MarketplaceVendorController {
   ) {}
 
   // ─── Store ──────────────────────────────────────────────────────────────
+  // The app loads these with the orders, so an unpaid seller can read them but
+  // not change them.
+  @AllowUnpaidMember()
   @Get('store')
   getStore(@CurrentUser() user: CurrentUserData) {
     return this.stores.getMyStore(user.id);
@@ -53,6 +57,7 @@ export class MarketplaceVendorController {
   }
 
   // ─── Products ─────────────────────────────────────────────────────────────
+  @AllowUnpaidMember()
   @Get('products')
   async listProducts(@CurrentUser() user: CurrentUserData) {
     const storeId = await this.stores.requireStoreId(user.id);
@@ -88,6 +93,7 @@ export class MarketplaceVendorController {
   }
 
   // ─── Sales ────────────────────────────────────────────────────────────────
+  @AllowUnpaidMember()
   @Get('orders')
   listOrders(
     @CurrentUser() user: CurrentUserData,
@@ -101,6 +107,7 @@ export class MarketplaceVendorController {
     );
   }
 
+  @AllowUnpaidMember()
   @Post('orders/:id/delivered')
   markDelivered(
     @CurrentUser() user: CurrentUserData,
@@ -109,6 +116,7 @@ export class MarketplaceVendorController {
     return this.orders.markDelivered(user.id, id);
   }
 
+  @AllowUnpaidMember()
   @Get('earnings')
   earnings(@CurrentUser() user: CurrentUserData) {
     return this.orders.earningsForVendor(user.id);

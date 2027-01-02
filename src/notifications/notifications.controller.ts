@@ -16,8 +16,10 @@ import {
   CurrentUser,
   CurrentUserData,
 } from '../auth/decorators/current-user.decorator';
+import { AllowUnpaidMember } from '../membership/membership';
 
 @UseGuards(JwtAuthGuard)
+@AllowUnpaidMember()
 @Controller('notifications')
 export class NotificationsController {
   constructor(private readonly notifications: NotificationsService) {}

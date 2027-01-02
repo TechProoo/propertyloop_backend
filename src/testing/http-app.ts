@@ -75,5 +75,8 @@ export function sessionUser(id: string, role: string, email: string) {
     isActive: true,
     deletedAt: null,
     agentProfile: null,
+    // Buyers and sellers need a paid month; tests about that set their own.
+    membership: { paidUntil: new Date(Date.now() + 86_400_000) },
+    staffProfile: null,
   };
 }

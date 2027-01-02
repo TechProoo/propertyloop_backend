@@ -27,6 +27,7 @@ import {
 import { MailService } from '../mail/mail.service';
 import { sendPlainEmail } from '../mail/plain-email';
 import { StaffAlertsService } from '../staff-alerts/staff-alerts.service';
+import { oneMonthAfter } from '../membership/membership';
 
 @Injectable()
 export class PaymentsService {
@@ -435,7 +436,8 @@ export class PaymentsService {
             agg.count === 1 ? '' : 's'
           } from ${agg.storeName}. ${settled} Prepare it for delivery.${order.items
             .filter(
-              (i) => i.vendorUserId === vendorUserId && soldOut.has(i.productId),
+              (i) =>
+                i.vendorUserId === vendorUserId && soldOut.has(i.productId),
             )
             .map((i) => ` ${i.name} is now sold out.`)
             .join('')}`,
@@ -996,7 +998,9 @@ export class PaymentsService {
       throw new BadRequestException('Enter a valid 10-digit account number.');
     }
     if (!dto.bankCode || !dto.bankName || !dto.accountName?.trim()) {
-      throw new BadRequestException('Pick a bank and confirm the account name.');
+      throw new BadRequestException(
+        'Pick a bank and confirm the account name.',
+      );
     }
 
     // Best-effort: payouts are settled manually by an admin, so a Paystack
@@ -1149,7 +1153,8 @@ export class PaymentsService {
     const planCode = this.configService.get<string>(AGENT_MONTHLY_PLAN_KEY);
     const subCode = data.subscription_code;
     const email = data.customer?.email;
-    if (!planCode || data.plan?.plan_code !== planCode || !subCode || !email) return;
+    if (!planCode || data.plan?.plan_code !== planCode || !subCode || !email)
+      return;
 
     // Creation identifies the recurring subscription. Only a successful
     // payment grants access, regardless of webhook delivery order.
@@ -1159,7 +1164,10 @@ export class PaymentsService {
         paystackSubscriptionCode: null,
         OR: [
           { subscriptionCheckout: { isNot: null } },
-          { subscriptionTier: SubscriptionTier.MONTHLY, subscriptionStatus: SubscriptionStatus.ACTIVE },
+          {
+            subscriptionTier: SubscriptionTier.MONTHLY,
+            subscriptionStatus: SubscriptionStatus.ACTIVE,
+          },
         ],
       },
       data: {
@@ -1181,7 +1189,8 @@ export class PaymentsService {
       typeof data.reference !== 'string' ||
       typeof meta.agentProfileId !== 'string' ||
       typeof meta.userId !== 'string'
-    ) return;
+    )
+      return;
 
     const paidAt = new Date(data.paid_at ?? data.paidAt ?? '');
     if (!Number.isFinite(paidAt.getTime())) return;
@@ -1191,12 +1200,19 @@ export class PaymentsService {
       const pending = await tx.agentSubscriptionCheckout.findUnique({
         where: { reference: data.reference },
         include: {
-          agentProfile: { select: { userId: true, ...agentSubscriptionSelect } },
+          agentProfile: {
+            select: { userId: true, ...agentSubscriptionSelect },
+          },
         },
       });
-      if (pending?.agentProfileId !== meta.agentProfileId || pending.agentProfile.userId !== meta.userId) return null;
+      if (
+        pending?.agentProfileId !== meta.agentProfileId ||
+        pending.agentProfile.userId !== meta.userId
+      )
+        return null;
 
-      const subCode = data.subscription?.subscription_code ?? data.subscription_code;
+      const subCode =
+        data.subscription?.subscription_code ?? data.subscription_code;
       const until = await this.recordAgentSubscriptionPayment(tx, {
         agentProfileId: pending.agentProfileId,
         reference: data.reference,
@@ -1209,7 +1225,9 @@ export class PaymentsService {
         ),
         ...(subCode && { subscriptionCode: subCode }),
       });
-      await tx.agentSubscriptionCheckout.delete({ where: { reference: pending.reference } });
+      await tx.agentSubscriptionCheckout.delete({
+        where: { reference: pending.reference },
+      });
       return until;
     });
 
@@ -1226,7 +1244,11 @@ export class PaymentsService {
    * Other methods can't be charged again, so those agents pay monthly themselves.
    * A failure leaves the paid month in place, only without automatic renewal.
    */
-  private async startCardRenewal(agentProfileId: string, data: any, accessUntil: Date) {
+  private async startCardRenewal(
+    agentProfileId: string,
+    data: any,
+    accessUntil: Date,
+  ) {
     const plan = this.configService.get<string>(AGENT_MONTHLY_PLAN_KEY);
     const authorization = data.authorization;
     const customer = data.customer?.customer_code;
@@ -1236,7 +1258,8 @@ export class PaymentsService {
       authorization?.channel !== 'card' ||
       authorization.reusable !== true ||
       !authorization.authorization_code
-    ) return;
+    )
+      return;
 
     try {
       const subscription = await this.paystackService.createSubscription({
@@ -1263,8 +1286,13 @@ export class PaymentsService {
 
   async verifySubscriptionPayment(userId: string, reference: string) {
     const data = await this.paystackService.verifyTransactionRaw(reference);
-    if (data.metadata?.type !== 'agent_subscription' || data.metadata?.userId !== userId) {
-      throw new BadRequestException('Reference is not a subscription payment for this account');
+    if (
+      data.metadata?.type !== 'agent_subscription' ||
+      data.metadata?.userId !== userId
+    ) {
+      throw new BadRequestException(
+        'Reference is not a subscription payment for this account',
+      );
     }
     await this.handleSubscriptionChargeSuccess(data);
 
@@ -1272,7 +1300,10 @@ export class PaymentsService {
       where: { userId },
       select: agentSubscriptionSelect,
     });
-    return { paymentStatus: data.status, accessUntil: agentAccessUntil(profile) };
+    return {
+      paymentStatus: data.status,
+      accessUntil: agentAccessUntil(profile),
+    };
   }
 
   async handleSubscriptionRenewal(data: any): Promise<void> {
@@ -1285,13 +1316,16 @@ export class PaymentsService {
       transaction.currency !== 'NGN' ||
       typeof transaction.reference !== 'string' ||
       !subCode
-    ) return;
+    )
+      return;
 
     const paidAt = new Date(data.paid_at ?? transaction.paid_at ?? '');
     if (!Number.isFinite(paidAt.getTime())) return;
 
     await this.prisma.$transaction(async (tx) => {
-      const [profile] = await tx.$queryRaw<{ id: string; subscriptionStatus: SubscriptionStatus }[]>`
+      const [profile] = await tx.$queryRaw<
+        { id: string; subscriptionStatus: SubscriptionStatus }[]
+      >`
         SELECT "id", "subscriptionStatus" FROM "AgentProfile"
         WHERE "paystackSubscriptionCode" = ${subCode}
           AND "subscriptionTier" = 'MONTHLY'
@@ -1332,26 +1366,32 @@ export class PaymentsService {
     });
   }
 
-  private async recordAgentSubscriptionPayment(tx: Prisma.TransactionClient, payment: {
-    agentProfileId: string;
-    reference: string;
-    periodStart: Date;
-    subscriptionCode?: string;
-    nextPaymentDate?: string;
-    cancelled?: boolean;
-  }): Promise<Date | null> {
-    const { agentProfileId, reference, periodStart, subscriptionCode, nextPaymentDate } = payment;
-    const periodEnd = new Date(periodStart);
-    periodEnd.setUTCDate(1);
-    periodEnd.setUTCMonth(periodEnd.getUTCMonth() + 1);
-    const lastDay = new Date(Date.UTC(periodEnd.getUTCFullYear(), periodEnd.getUTCMonth() + 1, 0));
-    periodEnd.setUTCDate(Math.min(periodStart.getUTCDate(), lastDay.getUTCDate()));
+  private async recordAgentSubscriptionPayment(
+    tx: Prisma.TransactionClient,
+    payment: {
+      agentProfileId: string;
+      reference: string;
+      periodStart: Date;
+      subscriptionCode?: string;
+      nextPaymentDate?: string;
+      cancelled?: boolean;
+    },
+  ): Promise<Date | null> {
+    const {
+      agentProfileId,
+      reference,
+      periodStart,
+      subscriptionCode,
+      nextPaymentDate,
+    } = payment;
+    const periodEnd = oneMonthAfter(periodStart);
     const nextDate = new Date(nextPaymentDate ?? '');
     const nextChargeDelay = nextDate.getTime() - periodStart.getTime();
     const dayMs = 24 * 60 * 60 * 1000;
-    const accessUntil = nextChargeDelay >= 27 * dayMs && nextChargeDelay <= 32 * dayMs
-      ? nextDate
-      : periodEnd;
+    const accessUntil =
+      nextChargeDelay >= 27 * dayMs && nextChargeDelay <= 32 * dayMs
+        ? nextDate
+        : periodEnd;
 
     const { count } = await tx.subscriptionPayment.createMany({
       data: {
@@ -1370,12 +1410,17 @@ export class PaymentsService {
     await tx.agentProfile.updateMany({
       where: {
         id: agentProfileId,
-        OR: [{ subscriptionRenewsAt: null }, { subscriptionRenewsAt: { lt: accessUntil } }],
+        OR: [
+          { subscriptionRenewsAt: null },
+          { subscriptionRenewsAt: { lt: accessUntil } },
+        ],
       },
       data: {
         subscriptionTier: SubscriptionTier.MONTHLY,
         subscriptionRenewsAt: accessUntil,
-        subscriptionStatus: payment.cancelled ? SubscriptionStatus.CANCELLED : SubscriptionStatus.ACTIVE,
+        subscriptionStatus: payment.cancelled
+          ? SubscriptionStatus.CANCELLED
+          : SubscriptionStatus.ACTIVE,
         ...(subscriptionCode && { paystackSubscriptionCode: subscriptionCode }),
       },
     });

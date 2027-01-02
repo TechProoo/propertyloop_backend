@@ -21,7 +21,9 @@ import {
   CurrentUserData,
 } from '../auth/decorators/current-user.decorator';
 import { Role } from '../../generated/prisma/client';
+import { AllowUnpaidMember } from '../membership/membership';
 
+@AllowUnpaidMember()
 @Controller('reports')
 export class ReportsController {
   constructor(private readonly reportsService: ReportsService) {}

@@ -6,6 +6,11 @@ import {
   ALLOW_UNSUBSCRIBED_AGENT,
   subscriptionRequired,
 } from '../../agents/agent-subscription';
+import {
+  ALLOW_UNPAID_MEMBER,
+  isUnpaidMember,
+  membershipRequired,
+} from '../../membership/membership';
 
 /**
  * Like JwtAuthGuard but does not throw when no token is present.
@@ -31,6 +36,21 @@ export class OptionalJwtAuthGuard extends AuthGuard('jwt') {
     ) {
       if (context.switchToHttp().getRequest().method === 'GET') return undefined;
       throw subscriptionRequired();
+    }
+    // Someone who hasn't paid can look around like any visitor, and is asked to
+    // pay when they try to do something.
+    const request = context.switchToHttp().getRequest();
+    if (
+      isUnpaidMember(user, request) &&
+      ![ALLOW_UNPAID_MEMBER, ALLOW_UNSUBSCRIBED_AGENT].some((key) =>
+        this.reflector.getAllAndOverride<boolean>(key, [
+          context.getHandler(),
+          context.getClass(),
+        ]),
+      )
+    ) {
+      if (request.method === 'GET') return undefined;
+      throw membershipRequired();
     }
     return user;
   }

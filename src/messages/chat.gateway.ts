@@ -16,6 +16,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import type { JwtPayload } from '../auth/strategies/jwt.strategy';
 import { Role } from '../../generated/prisma/client';
 import { agentAccessUntil, agentSubscriptionSelect } from '../agents/agent-subscription';
+import { membershipSelect, needsMembership } from '../membership/membership';
 
 @WebSocketGateway({
   allowRequest: (_req: unknown, done: (error: string | null, allowed: boolean) => void) =>
@@ -64,13 +65,33 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
       const user = await this.prisma.user.findUnique({
         where: { id: payload.sub },
-        select: { role: true, isActive: true, deletedAt: true },
+        select: {
+          role: true,
+          isActive: true,
+          deletedAt: true,
+          ...membershipSelect,
+        },
       });
       if (!user?.isActive || user.deletedAt) {
         client.disconnect();
         return;
       }
       if (user.role === Role.AGENT && !(await this.checkAgentAccess(client, payload.sub))) return;
+      // The website and new Android app say they can take the payment. The
+      // iPhone app and older apps don't, and stay as they were.
+      if (client.handshake?.query?.membership === '1' && needsMembership(user)) {
+        const left =
+          (user.membership?.paidUntil?.getTime() ?? 0) - Date.now();
+        if (left <= 0) {
+          client.disconnect();
+          return;
+        }
+        // Someone who has paid for the next month reconnects straight away.
+        client.data.agentAccessTimer = setTimeout(
+          () => client.disconnect(),
+          Math.min(left, 2_147_483_647),
+        );
+      }
       if (!client.connected) return;
 
       // Attach userId to the socket for later use

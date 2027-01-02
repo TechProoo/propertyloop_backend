@@ -5,6 +5,7 @@ import { ExtractJwt, Strategy } from 'passport-jwt';
 import { PrismaService } from '../../prisma/prisma.service';
 import { Role } from '../../../generated/prisma/client';
 import { agentAccessUntil, agentSubscriptionSelect } from '../../agents/agent-subscription';
+import { membershipSelect, needsMembership } from '../../membership/membership';
 
 export interface JwtPayload {
   sub: string; // user id
@@ -38,6 +39,7 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
         isActive: true,
         deletedAt: true,
         agentProfile: { select: agentSubscriptionSelect },
+        ...membershipSelect,
       },
     });
 
@@ -45,7 +47,12 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
       throw new UnauthorizedException('Invalid or revoked session');
     }
 
-    const { agentProfile, ...sessionUser } = user;
-    return { ...sessionUser, agentAccessUntil: agentAccessUntil(agentProfile) };
+    const { agentProfile, membership, staffProfile, ...sessionUser } = user;
+    return {
+      ...sessionUser,
+      agentAccessUntil: agentAccessUntil(agentProfile),
+      needsMembership: needsMembership({ role: user.role, staffProfile }),
+      membershipUntil: membership?.paidUntil ?? null,
+    };
   }
 }

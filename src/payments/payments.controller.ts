@@ -23,12 +23,15 @@ import {
 import { Role } from '../../generated/prisma/client';
 import { PaystackService } from './paystack.service';
 import { AllowUnsubscribedAgent } from '../agents/agent-subscription';
+import { AllowUnpaidMember } from '../membership/membership';
+import { MembershipService } from '../membership/membership.service';
 
 @Controller('payments')
 export class PaymentsController {
   constructor(
     private readonly paymentsService: PaymentsService,
     private readonly paystackService: PaystackService,
+    private readonly membership: MembershipService,
   ) {}
 
   @UseGuards(JwtAuthGuard)
@@ -58,6 +61,7 @@ export class PaymentsController {
   }
 
   @UseGuards(JwtAuthGuard)
+  @AllowUnpaidMember()
   @Get('verify/:reference')
   async verifyPayment(@Param('reference') reference: string) {
     // Actively verify with Paystack and lock escrow if the charge succeeded,
@@ -140,6 +144,8 @@ export class PaymentsController {
       const meta = event.data.metadata as Record<string, any> | null;
       if (meta?.type === 'agent_subscription') {
         await this.paymentsService.handleSubscriptionChargeSuccess(event.data);
+      } else if (meta?.type === 'membership') {
+        await this.membership.recordPayment(event.data);
       } else if (meta?.type === 'brand_ad') {
         await this.paymentsService.handleAdChargeSuccess(event.data.reference);
       } else if (meta?.type === 'marketplace_order') {
@@ -180,6 +186,7 @@ export class PaymentsController {
   }
 
   @UseGuards(JwtAuthGuard)
+  @AllowUnpaidMember()
   @Get('banks')
   async listBanks() {
     return this.paymentsService.listBanks();
@@ -188,6 +195,7 @@ export class PaymentsController {
   // Confirm the real account holder name before the vendor saves/pays to it.
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.VENDOR)
+  @AllowUnpaidMember()
   @Get('resolve-account')
   async resolveAccount(
     @Query('account_number') accountNumber: string,
@@ -198,6 +206,7 @@ export class PaymentsController {
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.VENDOR)
+  @AllowUnpaidMember()
   @Post('bank-account')
   async saveBankAccount(
     @CurrentUser() user: CurrentUserData,
@@ -214,6 +223,7 @@ export class PaymentsController {
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.VENDOR)
+  @AllowUnpaidMember()
   @Get('bank-account')
   async getBankAccount(@CurrentUser() user: CurrentUserData) {
     return this.paymentsService.getBankAccount(user.id);
@@ -222,6 +232,7 @@ export class PaymentsController {
   // Vendor moves their available in-app balance to their bank.
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.VENDOR)
+  @AllowUnpaidMember()
   @Post('withdraw')
   @HttpCode(200)
   async withdraw(@CurrentUser() user: CurrentUserData) {

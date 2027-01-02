@@ -331,6 +331,8 @@ model User {
   vendorProfile     VendorProfile?
   vendorBankAccount VendorBankAccount? @relation("VendorBankAccount")
   settings          UserSettings?
+  membership         Membership?
+  membershipPayments MembershipPayment[]
 
   // Auth-token relations
   sessions                Session[]
@@ -452,6 +454,30 @@ model AgentProfile {
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+}
+
+/// The monthly plan for buyers and marketplace sellers. Agents have their own on
+/// AgentProfile. No row means the account has never paid.
+model Membership {
+  userId            String    @id
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  paidUntil         DateTime?
+  reminderFor       DateTime? // The period end we last emailed a reminder about
+  checkoutReference String?   @unique
+  checkoutUrl       String?
+}
+
+model MembershipPayment {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  amountKobo  Int
+  paystackRef String   @unique
+  periodStart DateTime
+  periodEnd   DateTime
+  createdAt   DateTime @default(now())
+
+  @@index([userId, createdAt])
 }
 
 model AgentSubscriptionCheckout {

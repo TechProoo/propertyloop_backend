@@ -28,6 +28,7 @@ import {
 } from './dto/forgot-password.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { allocateUniqueReferralCode } from '../common/referral';
+import { membershipSelect, needsMembership } from '../membership/membership';
 
 interface SessionMeta {
   userAgent?: string;
@@ -233,6 +234,7 @@ export class AuthService {
         // the portal gates on, not Role, so it has to arrive with the
         // session rather than needing a second round trip on first paint.
         staffProfile: true,
+        membership: true,
       },
     });
 
@@ -258,6 +260,7 @@ export class AuthService {
         // the portal gates on, not Role, so it has to arrive with the
         // session rather than needing a second round trip on first paint.
         staffProfile: true,
+        membership: true,
       },
     });
     // Permanently closed accounts stay blocked, full stop. A merely-inactive
@@ -406,6 +409,7 @@ export class AuthService {
         // the portal gates on, not Role, so it has to arrive with the
         // session rather than needing a second round trip on first paint.
         staffProfile: true,
+        membership: true,
       },
     });
 
@@ -726,9 +730,14 @@ export class AuthService {
           select: {
             role: true,
             agentProfile: { select: agentSubscriptionSelect },
+            ...membershipSelect,
           },
         });
-        return { success: true, needsPlan: !!owner && this.needsPlan(owner) };
+        return {
+          success: true,
+          needsPlan: !!owner && this.needsPlan(owner),
+          needsMembership: !!owner && this.owesMembership(owner),
+        };
       }
       throw new BadRequestException('Invalid or expired verification link');
     }
@@ -742,6 +751,7 @@ export class AuthService {
           name: true,
           role: true,
           agentProfile: { select: agentSubscriptionSelect },
+          ...membershipSelect,
         },
       }),
       this.prisma.emailVerificationToken.update({
@@ -758,8 +768,23 @@ export class AuthService {
         console.error('Agent access email failed:', err),
       );
 
-    // The website sends an agent who still has to pay to the payment page.
-    return { success: true, needsPlan };
+    // The website sends people who still have to pay to their payment page.
+    return {
+      success: true,
+      needsPlan,
+      needsMembership: this.owesMembership(user),
+    };
+  }
+
+  private owesMembership(
+    user: Parameters<typeof needsMembership>[0] & {
+      membership?: { paidUntil: Date | null } | null;
+    },
+  ): boolean {
+    return (
+      needsMembership(user) &&
+      !((user.membership?.paidUntil?.getTime() ?? 0) > Date.now())
+    );
   }
 
   private needsPlan(user: {
@@ -869,6 +894,7 @@ export class AuthService {
         // the portal gates on, not Role, so it has to arrive with the
         // session rather than needing a second round trip on first paint.
         staffProfile: true,
+        membership: true,
       },
     });
     if (!user) throw new NotFoundException('User not found');
@@ -1000,6 +1026,8 @@ export class AuthService {
       buyerProfile: user.buyerProfile,
       agentProfile: user.agentProfile,
       agentAccessUntil: agentAccessUntil(user.agentProfile),
+      needsMembership: needsMembership(user),
+      membershipUntil: user.membership?.paidUntil ?? null,
       vendorProfile: user.vendorProfile,
       settings: user.settings,
       // Null for everyone who is not staff. The portal checks this and the

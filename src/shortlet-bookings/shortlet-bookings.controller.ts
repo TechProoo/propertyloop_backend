@@ -17,6 +17,7 @@ import {
   CurrentUser,
   CurrentUserData,
 } from '../auth/decorators/current-user.decorator';
+import { AllowUnpaidMember } from '../membership/membership';
 
 @Controller('shortlet-bookings')
 export class ShortletBookingsController {
@@ -30,6 +31,7 @@ export class ShortletBookingsController {
   }
 
   @UseGuards(JwtAuthGuard)
+  @AllowUnpaidMember()
   @Get()
   list(
     @CurrentUser() user: CurrentUserData,
@@ -81,12 +83,14 @@ export class ShortletBookingsController {
   // ─── Guest ───────────────────────────────────────────────────────────────
 
   @UseGuards(JwtAuthGuard)
+  @AllowUnpaidMember()
   @Get(':id')
   getById(@CurrentUser() user: CurrentUserData, @Param('id') id: string) {
     return this.service.getById(id, user.id);
   }
 
   @UseGuards(JwtAuthGuard)
+  @AllowUnpaidMember()
   @Post(':id/cancel')
   cancel(@CurrentUser() user: CurrentUserData, @Param('id') id: string) {
     return this.service.cancel(id, user.id);

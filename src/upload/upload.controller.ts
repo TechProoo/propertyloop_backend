@@ -11,6 +11,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { B2Service } from '../storage/b2.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { AllowUnsubscribedAgent } from '../agents/agent-subscription';
+import { AllowUnpaidMember } from '../membership/membership';
 
 @Controller('upload')
 export class UploadController {
@@ -104,6 +105,7 @@ export class UploadController {
 
   // Brand-ad creatives — advertisers are signed-in users, so require auth.
   @UseGuards(JwtAuthGuard)
+  @AllowUnpaidMember()
   @Post('ad-image')
   @UseInterceptors(
     FileInterceptor('file', { limits: { fileSize: 10 * 1024 * 1024 } }),
@@ -213,6 +215,7 @@ export class UploadController {
   }
 
   @UseGuards(JwtAuthGuard)
+  @AllowUnpaidMember()
   @Post('avatar/presign')
   async presignAvatar(
     @Body() body: { filename?: string; contentType?: string },

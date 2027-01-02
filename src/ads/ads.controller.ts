@@ -19,7 +19,9 @@ import {
   CurrentUserData,
 } from '../auth/decorators/current-user.decorator';
 import { AdPlacement } from '../../generated/prisma/client';
+import { AllowUnpaidMember } from '../membership/membership';
 
+@AllowUnpaidMember()
 @Controller('ads')
 export class AdsController {
   constructor(private readonly adsService: AdsService) {}

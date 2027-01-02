@@ -30,6 +30,9 @@ describe('email an agent gets after confirming their address', () => {
     expect(await service.verifyEmail('raw')).toEqual({
       success: true,
       needsPlan: sent.length > 0,
+      // Buyers and sellers pay on their own page and get no email: they may
+      // have joined in the iPhone app, which doesn't charge them.
+      needsMembership: (user as any).role !== 'AGENT',
     });
     return sent;
   }

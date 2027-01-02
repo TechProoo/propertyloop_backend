@@ -27,7 +27,9 @@ import {
   CurrentUser,
   CurrentUserData,
 } from '../auth/decorators/current-user.decorator';
+import { AllowUnpaidMember } from '../membership/membership';
 
+@AllowUnpaidMember()
 @Controller('marketplace/orders')
 export class MarketplaceOrdersController {
   constructor(

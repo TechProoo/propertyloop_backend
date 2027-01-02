@@ -52,7 +52,8 @@ describe('POST /partners/register', () => {
     sendEmail.mockClear();
     partners = [];
     users = [
-      sessionUser('victim', 'BUYER', 'victim@example.com'),
+      // A buyer who has not paid can still become an agent.
+      { ...sessionUser('victim', 'BUYER', 'victim@example.com'), membership: null },
       sessionUser('other', 'BUYER', 'other@example.com'),
       // An agent who has not paid for a subscription.
       sessionUser('agent', 'AGENT', 'agent@example.com'),
