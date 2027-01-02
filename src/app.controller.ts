@@ -11,11 +11,11 @@ export class AppController {
     return this.appService.getHello();
   }
 
-  /** The oldest iPhone build that may still be used. 0 means every build. */
+  /** The oldest iPhone and Android builds that may still be used. 0 means every build. */
   @SkipThrottle()
   @Get('app/minimum-build')
   @Header('Cache-Control', 'no-store')
-  getMinimumBuild(): { ios: number } {
+  getMinimumBuild(): { ios: number; android: number } {
     return this.appService.getMinimumBuild();
   }
 }

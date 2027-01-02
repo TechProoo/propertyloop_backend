@@ -21,25 +21,30 @@ describe('AppController', () => {
   });
 
   describe('minimum build', () => {
-    const before = process.env.IOS_MIN_BUILD;
-    afterEach(() => {
-      if (before === undefined) delete process.env.IOS_MIN_BUILD;
-      else process.env.IOS_MIN_BUILD = before;
+    const before = { ...process.env };
+    beforeEach(() => {
+      delete process.env.IOS_MIN_BUILD;
+      delete process.env.ANDROID_MIN_BUILD;
+    });
+    afterAll(() => {
+      process.env = before;
     });
 
     it('lets every build in when nothing is set', () => {
-      delete process.env.IOS_MIN_BUILD;
-      expect(appController.getMinimumBuild()).toEqual({ ios: 0 });
+      expect(appController.getMinimumBuild()).toEqual({ ios: 0, android: 0 });
     });
 
-    it('gives the build that was set', () => {
+    it('gives the build that was set for each phone', () => {
       process.env.IOS_MIN_BUILD = ' 18 ';
-      expect(appController.getMinimumBuild()).toEqual({ ios: 18 });
+      expect(appController.getMinimumBuild()).toEqual({ ios: 18, android: 0 });
+      process.env.ANDROID_MIN_BUILD = '14';
+      expect(appController.getMinimumBuild()).toEqual({ ios: 18, android: 14 });
     });
 
     it.each(['', '1.0.5', '-3', 'off', '18b'])('stays off for %p', (value) => {
       process.env.IOS_MIN_BUILD = value;
-      expect(appController.getMinimumBuild()).toEqual({ ios: 0 });
+      process.env.ANDROID_MIN_BUILD = value;
+      expect(appController.getMinimumBuild()).toEqual({ ios: 0, android: 0 });
     });
   });
 });
